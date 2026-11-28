@@ -75,8 +75,19 @@ function ComparisonPanel({ analysis, actualRoute, suggestedRoute }) {
   </aside>;
 }
 
-export default function Dashboard({ report, filters, setFilters, attendance, dealers }) {
+export default function Dashboard({ report, filters, setFilters, attendance, dealers, locationRecords = null }) {
   const { records, indexes } = report;
+  const locationLookup = useMemo(() => {
+    const map = new Map();
+    for (const row of locationRecords || []) if (/^\d{6}$/.test(String(row.pincode || ''))) {
+      const current = map.get(String(row.pincode));
+      const signature = `${row.state}|${row.district}|${row.taluka}|${row.city}`;
+      if (current) current.sourceLocationKeys.add(signature);
+      else map.set(String(row.pincode), { ...row, sourceLocationKeys: new Set([signature]) });
+    }
+    for (const row of map.values()) row.sourceLocations = row.sourceLocationKeys.size;
+    return map;
+  }, [locationRecords]);
   const [actualRoute, setActualRoute] = useState(null);
   const [suggestedRoute, setSuggestedRoute] = useState(null);
   const [analysis, setAnalysis] = useState(null);
@@ -127,10 +138,15 @@ export default function Dashboard({ report, filters, setFilters, attendance, dea
     let rows = ids ? [...ids].map((id) => records[id]) : records;
     if (filters.search) {
       const query = filters.search.toLowerCase();
-      rows = rows.filter((row) => [row.salesUserName, row.empId, row.companyName, row.dealerChannelPartner, row.dealerChannelPartnerCode, row.checkInLocation, row.checkOutLocation].join(' ').toLowerCase().includes(query));
+      rows = rows.filter((row) => [row.salesUserName, row.empId, row.companyName, row.dealerChannelPartner, row.dealerChannelPartnerCode, row.checkInLocation, row.checkOutLocation, row.pincode, ...Object.values(locationLookup.get(String(row.pincode || '').padStart(6, '0')) || {})].join(' ').toLowerCase().includes(query));
     }
+    if (filters.country || filters.state || filters.district || filters.city || filters.taluka || filters.pincode) rows = rows.filter((row) => {
+      const place = locationLookup.get(String(row.pincode || '').padStart(6, '0'));
+      if (filters.pincode && String(row.pincode || '').padStart(6, '0') !== filters.pincode) return false;
+      return ['country', 'state', 'district', 'city', 'taluka'].every((field) => !filters[field] || String(place?.[field] || '').toLowerCase().includes(filters[field].toLowerCase()));
+    });
     return rows;
-  }, [records, indexes, filters]);
+  }, [records, indexes, filters, locationLookup]);
 
   // A map is intentionally limited to one employee + one date; this prevents thousands of pins.
   const selectedVisits = useMemo(() => {
@@ -345,7 +361,7 @@ export default function Dashboard({ report, filters, setFilters, attendance, dea
       {routeVisits.length > 0 && <div className="comparison-slider"><b>Current visit {Math.min(active + 1, routeVisits.length)} / {routeVisits.length}</b><small>{routeVisits[active]?.companyName || 'Unnamed visit'}</small><input type="range" min="0" max={Math.max(0, routeVisits.length - 1)} value={Math.min(active, Math.max(0, routeVisits.length - 1))} onChange={(event) => setActive(Number(event.target.value))}/></div>}
       {analysis && <div className="comparison-stats"><span><b>Potential saving</b>{num(analysis.saving, 2)} km</span><span><b>Distance reduction</b>{num((analysis.saving / Math.max(analysis.actualKm, 0.01)) * 100, 1)}%</span></div>}
       <div className="order-comparison"><CheckpointOrderTable title={`Actual Visit Order (${num(actualRoute?.km || 0, 2)} km)`} hint="Confirmed same-day Attendance GPS encloses chronological Check-Ins; missing endpoints are excluded." stops={routeAuditStops} route={actualRoute}/><CheckpointOrderTable title={`Suggested Visit Order (${num(suggestedRoute?.km || 0, 2)} km)`} hint="No shorter order was found; this table shows the chronological sequence with identical route coverage." stops={suggestedAuditStops} route={suggestedRoute} tone="suggested"/></div>
-      <VisitTable visits={displayedVisits} route={actualRoute} visitDistanceKm={visitDistanceKm} order={order} setOrder={setOrder} activeId={routeVisits[active]?.id} onSelect={(id) => setActive(Math.max(0, routeVisits.findIndex((visit) => visit.id === id)))}/>
+      <VisitTable visits={displayedVisits} route={actualRoute} visitDistanceKm={visitDistanceKm} order={order} setOrder={setOrder} activeId={routeVisits[active]?.id} onSelect={(id) => setActive(Math.max(0, routeVisits.findIndex((visit) => visit.id === id)))} locationLookup={locationLookup}/>
     </section>}
   </main>;
 }

@@ -5,7 +5,7 @@ function FilterField({ label, value, clear, children }) {
   return <div className="filter-field"><label>{label}</label><div className="filter-control">{children}{value && <button className="clear-filter" type="button" title={`Clear ${label}`} onClick={clear}>×</button>}</div></div>;
 }
 
-export default function FilterPanel({ records, indexes, filters, setFilters, clear }) {
+export default function FilterPanel({ records, indexes, filters, setFilters, clear, locationReady = false }) {
   const [searchDraft, setSearchDraft] = useState(filters.search);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const update = (key, value) => setFilters((current) => ({ ...current, [key]: value }));
@@ -33,6 +33,7 @@ export default function FilterPanel({ records, indexes, filters, setFilters, cle
     <FilterField label="Reporting Manager" value={filters.manager} clear={() => update('manager', '')}><select value={filters.manager} onChange={(event) => update('manager', event.target.value)}><option value="">All managers</option>{indexes.managers.map((manager) => <option key={manager}>{manager}</option>)}</select></FilterField>
     <FilterField label="Type" value={filters.type} clear={() => update('type', '')}><select value={filters.type} onChange={(event) => update('type', event.target.value)}><option value="">All types</option>{indexes.types.map((type) => <option key={type}>{type}</option>)}</select></FilterField>
     <FilterField label="Search all data" value={searchDraft} clear={() => { setSearchDraft(''); update('search', ''); }}><input type="search" placeholder="Employee, company, dealer…" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}/></FilterField>
+    {locationReady && <div className="location-filter-row"><span>PIN directory filters · exact PIN match, text filters use normalized location names</span>{[['country','Country'],['state','State / UT'],['district','District'],['city','City / Post Office'],['taluka','Taluka']].map(([key,label]) => <label key={key}>{label}<input value={filters[key] || ''} onChange={(event) => update(key, event.target.value)} placeholder={`Filter by ${label.toLowerCase()}`}/></label>)}<label>PIN Code<input inputMode="numeric" maxLength={6} value={filters.pincode || ''} onChange={(event) => update('pincode', event.target.value.replace(/\D/g, ''))} placeholder="6-digit PIN"/></label></div>}
     <button className="secondary clear-all" onClick={() => { setEmployeeSearch(''); setSearchDraft(''); clear(); }}>Clear all filters</button>
   </section>;
 }

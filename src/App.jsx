@@ -11,11 +11,12 @@ import Q1Q3ReportsDashboard from './components/Q1Q3ReportsDashboard';
 import WeeklySalesPerformanceDashboard from './components/WeeklySalesPerformanceDashboard';
 import CheckinOutReport from './components/CheckinOutReport';
 import CompOffReport from './components/CompOffReport';
+import LocationMaster from './components/LocationMaster';
 import { parseReport } from './services/excelParser';
 import { parseSupplemental } from './services/supplementalLoader';
 import { clearLocalReport } from './services/localReportStore';
 
-const emptyFilters = { date: '', user: '', empId: '', manager: '', type: '', search: '' };
+const emptyFilters = { date: '', user: '', empId: '', manager: '', type: '', search: '', country: '', state: '', district: '', city: '', taluka: '', pincode: '' };
 const APPEARANCE_KEY = 'checkin-route-analytics-appearance';
 const WELCOME_DISMISSED_KEY = 'checkin-route-analytics-welcome-dismissed';
 
@@ -43,6 +44,7 @@ export default function App() {
   const [integrity, setIntegrity] = useState(null);
   const [attendance, setAttendance] = useState(null);
   const [dealers, setDealers] = useState(null);
+  const [locationRecords, setLocationRecords] = useState(null);
   const [view, setView] = useState('dashboard');
   const [filters, setFilters] = useState(emptyFilters);
   const [loading, setLoading] = useState(false);
@@ -147,6 +149,7 @@ export default function App() {
         <button className={view === 'weekly-sales' ? 'active' : ''} onClick={() => setView('weekly-sales')}>Weekly Sales Performance</button>
         <button className={view === 'checkin-out' ? 'active' : ''} onClick={() => setView('checkin-out')}>CHECKIN-OUT REPORT</button>
         <button className={view === 'comp-off' ? 'active' : ''} onClick={() => setView('comp-off')}>COMP-OFF RECORDS</button>
+        <button className={view === 'location-master' ? 'active' : ''} onClick={() => setView('location-master')}>📍 LOCATION MASTER</button>
         <button className={view === 'employee-tour' ? 'active' : ''} onClick={() => setView('employee-tour')}>Employee Tour Plan</button>
         <label className="appearance-control">Appearance
           <select aria-label="Appearance" value={appearance} onChange={(event) => setAppearance(event.target.value)}>
@@ -169,11 +172,12 @@ export default function App() {
       {view === 'weekly-sales' && <WeeklySalesPerformanceDashboard report={report}/>}
       {view === 'checkin-out' && <CheckinOutReport report={report}/>}
       {view === 'comp-off' && <CompOffReport report={report} attendance={attendance}/>}
+      {view === 'location-master' && <LocationMaster onLoaded={setLocationRecords}/>}
       {view === 'employee-tour' && <EmployeeTourPlanReport report={report} attendance={attendance} dealers={dealers}/>}
       {report && view === 'dashboard' && <>
-        <FilterPanel indexes={report.indexes} filters={filters} setFilters={setFilters} clear={() => setFilters(emptyFilters)}/>
+        <FilterPanel indexes={report.indexes} filters={filters} setFilters={setFilters} clear={() => setFilters(emptyFilters)} locationReady={Boolean(locationRecords)}/>
         {report.missingGpsCount > 0 && <div className="notice">{report.missingGpsCount.toLocaleString()} records have invalid or incomplete GPS. They remain available in the table but are excluded from route points.</div>}
-        <Dashboard report={report} filters={filters} setFilters={setFilters} attendance={attendance} dealers={dealers}/>
+        <Dashboard report={report} filters={filters} setFilters={setFilters} attendance={attendance} dealers={dealers} locationRecords={locationRecords}/>
       </>}
       {report && integrity && view === 'integrity' && <IntegrityAnalysis integrity={integrity}/>}
       <footer>Designed for Pearl Precision Products Pvt. Ltd. by Simrandeep Singh · <a href={`${import.meta.env.BASE_URL}Check-In_Route_Analytics_Dashboard_SOP.docx`} download>Download Dashboard SOP</a></footer>
