@@ -57,6 +57,7 @@ export function locationStats(records) {
     uniquePinRecords: [...uniquePins.values()] };
 }
 export function toLocationCsv(records) {
-  const headers = ['location_id', 'country', 'state', 'district', 'city', 'taluka', 'pincode'];
-  return [headers.join(','), ...records.map((row) => headers.map((key) => `"${String(row[key] ?? '').replaceAll('"', '""')}"`).join(','))].join('\r\n');
+  const fields = [['Country', 'country'], ['State', 'state'], ['District', 'district'], ['City', 'city'], ['Taluka', 'taluka'], ['Pincode', 'pincode']];
+  const headers = fields.map(([label]) => label);
+  return [headers.join(','), ...records.map((row) => fields.map(([, key]) => `"${String(row[key] ?? '').replaceAll('"', '""')}"`).join(','))].join('\r\n');
 }
