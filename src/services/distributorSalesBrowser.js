@@ -1,0 +1,112 @@
+import * as XLSX from 'xlsx';
+
+const EXPORT_HEADERS = [
+  'CUSTOMER CODE','CUSTOMER NAME','MONTH','YEAR','DISTRIBUTOR CODE','DISTRIBUTOR NAME',
+  'P.T.M.T. ACTUAL DISTRIBUTOR SALE','CP BATH FITTINGS ACTUAL DISTRIBUTOR SALE',
+  'FLOWSHIELD ACTUAL DISTRIBUTOR SALE','SANITARYWARE ACTUAL DISTRIBUTOR SALE','FLOWSHIELD WATERTANK ACTUAL DISTRIBUTOR SALE',
+];
+const SEGMENTS = [
+  { name:'PTMT', aliases:['PTMT'], header:EXPORT_HEADERS[6] },
+  { name:'CP BATH FITTING', aliases:['CPBATHFITTING','CPBATHFITTINGS'], header:EXPORT_HEADERS[7] },
+  { name:'CPVC PIPE', aliases:['CPVCPIPE','FLOWSHIELD'], header:EXPORT_HEADERS[8] },
+  { name:'SANITARY WARE', aliases:['SANITARYWARE'], header:EXPORT_HEADERS[9] },
+  { name:'WATER TANK', aliases:['WATERTANK','FLOWSHIELDWATERTANK'], header:EXPORT_HEADERS[10] },
+];
+const MONTHS = [['JAN','JANUARY'],['FEB','FEBRUARY'],['MAR','MARCH'],['APR','APRIL'],['MAY'],['JUN','JUNE'],['JUL','JULY'],['AUG','AUGUST'],['SEP','SEPT','SEPTEMBER'],['OCT','OCTOBER'],['NOV','NOVEMBER'],['DEC','DECEMBER']];
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MONTH_INDEX = new Map(MONTHS.flatMap((names,index)=>names.map(name=>[name,index])));
+const normalize = value => String(value ?? '').normalize('NFKC').trim();
+const headerKey = value => normalize(value).toUpperCase().replace(/[^A-Z0-9]/g,'');
+const key = value => normalize(value).toLocaleUpperCase('en-US');
+let dataset = null;
+
+const rowValue = (row,index) => index ? (row.cells[index-1]?.v ?? '') : '';
+const cellText = (row,index) => {
+  if (!index) return '';
+  const cell = row.cells[index-1];
+  if (!cell) return '';
+  const value = cell.v;
+  return normalize(typeof value === 'number' ? (cell.w || value) : value instanceof Date ? value.toISOString() : value);
+};
+const cellNumber = (row,index) => {
+  const value = rowValue(row,index);
+  if (value == null || normalize(value)==='' || normalize(value)==='-' || normalize(value)==='—') return 0;
+  if (typeof value==='number') return Number.isFinite(value)?value:null;
+  const text=normalize(value).replace(/[₹$€£,\s]/g,'');
+  const accounting=/^\(.*\)$/.test(text); const number=Number(accounting?text.slice(1,-1):text);
+  return Number.isFinite(number)?(accounting?-number:number):null;
+};
+function monthFromHeader(value) {
+  const match=headerKey(value).match(/^(JANUARY|JAN|FEBRUARY|FEB|MARCH|MAR|APRIL|APR|MAY|JUNE|JUN|JULY|JUL|AUGUST|AUG|SEPTEMBER|SEPT|SEP|OCTOBER|OCT|NOVEMBER|NOV|DECEMBER|DEC)(20\d{2}|\d{2})$/);
+  if(!match)return null; const index=MONTH_INDEX.get(match[1]); const yy=match[2];
+  return {month:MONTH_NAMES[index],monthIndex:index,year:yy.length===2?2000+Number(yy):Number(yy)};
+}
+function monthYear(month,yearValue) { const i=MONTH_INDEX.get(headerKey(month)); const year=Number(normalize(yearValue)); return i==null||!Number.isInteger(year)||year<2000||year>2100?null:{month:MONTH_NAMES[i],monthIndex:i,year}; }
+function headerColumns(row) { const result=new Map(); row.cells.forEach((cell,i)=>{const name=headerKey(cellText(row,i+1));if(name)result.set(name,i+1);});return result; }
+function pick(columns,...names) { for(const name of names){const index=columns.get(headerKey(name));if(index)return index;}return 0; }
+function segmentForSheet(name) { const sheet=headerKey(name);return SEGMENTS.find(segment=>segment.aliases.includes(sheet))||null; }
+function makeRecord({distributorCode,distributorName,dealerCode,dealerName,period}) { return {distributorCode,distributorName,dealerCode,dealerName,month:period.month,year:period.year,monthIndex:period.monthIndex,PTMT:0,'CP BATH FITTING':0,'CPVC PIPE':0,'SANITARY WARE':0,'WATER TANK':0}; }
+
+function warnFor(map,code) { const k=key(code); if(!map.has(k))map.set(k,{skippedRows:0,invalidAmounts:0,duplicateRowsSummed:0});return map.get(k); }
+function addDistributor(distributors,code,name,dealerCode,dealerName) {
+  const k=key(code); if(!distributors.has(k))distributors.set(k,{code:normalize(code),name:normalize(name),dealers:new Set(),dealerCodes:new Map(),dealerNames:new Map(),dealerNameVariants:new Map()});
+  const d=distributors.get(k); if(!d.name&&name)d.name=normalize(name); const dealer=key(dealerCode); d.dealers.add(dealer); if(!d.dealerCodes.has(dealer))d.dealerCodes.set(dealer,normalize(dealerCode));
+  if(dealerName){const n=normalize(dealerName);d.dealerNameVariants.set(dealer,new Set([...(d.dealerNameVariants.get(dealer)||[]),n]));d.dealerNames.set(dealer,n);} return d;
+}
+function importRows(rows,fileName) {
+  if(!rows.length)throw new Error('The workbook has no worksheets.');
+  const records=new Map(), distributors=new Map(), periods=new Map(), warningByDistributor=new Map(), warnings={skippedRows:0,invalidAmounts:0,duplicateRowsSummed:0,missingPartnerNames:0};
+  let sourceType='', supported=0, totalRows=0; const crmLinks=new Map();
+  for(const sheet of rows){
+    const segment=segmentForSheet(sheet.name);let headers=null,mode='',monthColumns=[];
+    for(const row of sheet.rows){
+      if(!row.cells.some(v=>v!=null&&String(v).trim()!==''))continue;
+      if(++totalRows>1_000_000)throw new Error('This workbook has more than one million non-empty rows. Split it into smaller uploads.');
+      if(row.cells.length>256)throw new Error('This workbook contains a row with more than 256 columns.');
+      if(!headers){const candidate=headerColumns(row);const normalized=['CUSTOMERCODE','CUSTOMERNAME','MONTH','YEAR','DISTRIBUTORCODE','DISTRIBUTORNAME'].every(name=>candidate.has(name));const mis=(candidate.has('DEALERID')||candidate.has('DEALARID'))&&segment&&(candidate.has('USERNAME')||candidate.has('CHANNELPARTNERNAME'));
+        if(normalized||mis){headers=candidate;mode=normalized?'normalized':'mis';monthColumns=mode==='mis'?[...candidate.entries()].map(([name,index])=>({index,period:monthFromHeader(name)})).filter(x=>x.period):[];monthColumns.forEach(x=>periods.set(`${x.period.year}-${x.period.monthIndex}`,x.period));supported++;sourceType ||= normalized?'Month-wise sales workbook':'All Segment MIS workbook';} continue;}
+      const distributorCode=cellText(row,pick(headers,...(mode==='normalized'?['DISTRIBUTOR CODE']:['USER NAME','USERNAME'])));
+      const dealerCode=cellText(row,pick(headers,...(mode==='normalized'?['CUSTOMER CODE']:['DEALER ID','DEALAR ID'])));
+      if(!distributorCode||!dealerCode){warnings.skippedRows++;continue;}
+      const distributorName=mode==='normalized'
+        ? cellText(row,pick(headers,'DISTRIBUTOR NAME'))
+        : (cellText(row,pick(headers,'CHANNEL PARTNER NAME')) || cellText(row,pick(headers,'CHANNEL PARTNER FIRM NAME (CRM)')));
+      const dealerName=cellText(row,pick(headers,...(mode==='normalized'?['CUSTOMER NAME']:['DEALER NAME'])));
+      const dist=addDistributor(distributors,distributorCode,distributorName,dealerCode,dealerName);
+      const add=(period,segmentName,value)=>{const code=normalize(dealerCode),recordKey=[key(distributorCode),key(code),period.year,period.monthIndex].join('\u0000');let record=records.get(recordKey);if(!record){record=makeRecord({distributorCode,distributorName:dist.name,dealerCode:dist.dealerCodes.get(key(code))||code,dealerName:dist.dealerNames.get(key(code))||dealerName,period});records.set(recordKey,record);}const amount=cellNumber(row,value);if(amount==null){warnings.invalidAmounts++;warnFor(warningByDistributor,distributorCode).invalidAmounts++;return;}if(record[segmentName]){warnings.duplicateRowsSummed++;warnFor(warningByDistributor,distributorCode).duplicateRowsSummed++;}record[segmentName]+=amount;};
+      if(mode==='normalized'){
+        const period=monthYear(rowValue(row,pick(headers,'MONTH')),rowValue(row,pick(headers,'YEAR')));if(!period){warnings.skippedRows++;warnFor(warningByDistributor,distributorCode).skippedRows++;continue;}
+        periods.set(`${period.year}-${period.monthIndex}`,period);
+        SEGMENTS.forEach(s=>{const idx=pick(headers,s.header,s.name);if(idx)add(period,s.name,idx);});
+      }else{
+        if(!segment)continue;
+        const segmentName=segment.name;
+        for(const col of monthColumns)add(col.period,segmentName,col.index);
+      }
+      if(records.size>1_000_000)throw new Error('This upload expands to more than one million dealer-month rows.');
+    }
+  }
+  if(!supported||!records.size)throw new Error('No supported sales rows were found. Upload the All Segment MIS workbook or the month-wise practice workbook.');
+  const allPeriods=[...periods.values()].sort((a,b)=>a.year-b.year||a.monthIndex-b.monthIndex);
+  for(const d of distributors.values())for(const dealer of d.dealers)for(const period of allPeriods){const k=[key(d.code),dealer,period.year,period.monthIndex].join('\u0000');if(!records.has(k))records.set(k,makeRecord({distributorCode:d.code,distributorName:d.name,dealerCode:d.dealerCodes.get(dealer)||dealer,dealerName:d.dealerNames.get(dealer)||'',period}));}
+  const sorted=[...records.values()].sort((a,b)=>a.distributorCode.localeCompare(b.distributorCode)||a.dealerName.localeCompare(b.dealerName)||a.dealerCode.localeCompare(b.dealerCode)||a.year-b.year||a.monthIndex-b.monthIndex);
+  dataset={id:crypto.randomUUID(),fileName,sourceType,importedAt:new Date().toISOString(),distributors:[...distributors.values()].map(d=>({code:d.code,name:d.name,dealerCount:d.dealers.size,warnings:{...warnFor(warningByDistributor,d.code),dealerNameConflicts:[...d.dealerNameVariants.values()].filter(v=>v.size>1).length}})).sort((a,b)=>a.name.localeCompare(b.name)||a.code.localeCompare(b.code)),dealerCount:new Set(sorted.map(r=>`${key(r.distributorCode)}\u0000${key(r.dealerCode)}`)).size,records:sorted,months:allPeriods.map(p=>({month:p.month,year:p.year,label:`${p.month} ${p.year}`})),warnings};
+  return summary();
+}
+function summary(){return dataset?{id:dataset.id,fileName:dataset.fileName,sourceType:dataset.sourceType,importedAt:dataset.importedAt,distributorCount:dataset.distributors.length,distributors:dataset.distributors,dealerCount:dataset.dealerCount,recordCount:dataset.records.length,months:dataset.months,warnings:dataset.warnings}:null;}
+export async function importDistributorWorkbook(file){
+  if(!/\.xlsx?$/i.test(file.name))throw new Error('Choose an Excel .xlsx or .xls workbook.');if(file.size>30*1024*1024)throw new Error('This workbook is larger than the 30 MB upload limit.');
+  const buffer=await file.arrayBuffer();const workbook=XLSX.read(buffer,{type:'array',cellDates:true,raw:true});
+  const rows=workbook.SheetNames.map(name=>{const sheet=workbook.Sheets[name];const matrix=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true});return{name,rows:matrix.map((values,index)=>({number:index+1,cells:values.map((v,col)=>{const cell=sheet[XLSX.utils.encode_cell({r:index,c:col})];return cell?{...cell,w:cell.w||XLSX.utils.format_cell(cell)}:{v};})}))};});
+  return importRows(rows,file.name);
+}
+export function getDistributorSummary(){return summary();}
+export function queryDistributorRows({distributor,month='',search='',page=1,pageSize=50}={}){
+  if(!dataset)throw new Error('Upload an All Segment workbook to get started.');const dk=key(distributor),q=key(search);const all=dataset.records.filter(r=>key(r.distributorCode)===dk&&(!month||`${r.month} ${r.year}`===month)&&(!q||key(`${r.dealerCode} ${r.dealerName}`).includes(q)));
+  const safePage=Math.max(1,Number(page)||1),size=Math.min(200,Math.max(1,Number(pageSize)||50));return{total:all.length,page:safePage,pageSize:size,dealerCount:new Set(all.map(r=>key(r.dealerCode))).size,totals:Object.fromEntries(SEGMENTS.map(s=>[s.name,all.reduce((n,r)=>n+r[s.name],0)])),rows:all.slice((safePage-1)*size,safePage*size).map(({monthIndex,...r})=>r)};
+}
+const csvCell=value=>{if(typeof value==='number'&&Number.isFinite(value))return String(value);let text=String(value??'');if(/^[\s\u0000-\u001f]*[=+@\-]/.test(text))text=`'${text}`;return `"${text.replace(/"/g,'""')}"`;};
+export function exportDistributorCsv({distributor,month=''}={}){
+  if(!dataset)throw new Error('Upload an All Segment workbook to get started.');const rows=dataset.records.filter(r=>key(r.distributorCode)===key(distributor)&&(!month||`${r.month} ${r.year}`===month));
+  return [EXPORT_HEADERS.map(csvCell).join(','),...rows.map(r=>[r.dealerCode,r.dealerName,r.month,r.year,r.distributorCode,r.distributorName,...SEGMENTS.map(s=>r[s.name])].map(csvCell).join(','))].join('\r\n');
+}

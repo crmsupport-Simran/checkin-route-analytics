@@ -12,6 +12,7 @@ import WeeklySalesPerformanceDashboard from './components/WeeklySalesPerformance
 import CheckinOutReport from './components/CheckinOutReport';
 import CompOffReport from './components/CompOffReport';
 import LocationMaster from './components/LocationMaster';
+import DistributorSales from './components/DistributorSales';
 import { parseReport } from './services/excelParser';
 import { parseSupplemental } from './services/supplementalLoader';
 import { clearLocalReport } from './services/localReportStore';
@@ -151,6 +152,7 @@ export default function App() {
         <button className={view === 'comp-off' ? 'active' : ''} onClick={() => setView('comp-off')}>COMP-OFF RECORDS</button>
         <button className={view === 'location-master' ? 'active' : ''} onClick={() => setView('location-master')}>📍 LOCATION MASTER</button>
         <button className={view === 'employee-tour' ? 'active' : ''} onClick={() => setView('employee-tour')}>Employee Tour Plan</button>
+        <button className={view === 'distributor-sales' ? 'active' : ''} onClick={() => setView('distributor-sales')}>Distributor Sales</button>
         <label className="appearance-control">Appearance
           <select aria-label="Appearance" value={appearance} onChange={(event) => setAppearance(event.target.value)}>
             <option value="light">☀️ Light</option>
@@ -162,8 +164,8 @@ export default function App() {
       </nav>
     </div></header>
     <div className="container">
-      <UploadPanel onFile={handleReport} onAttendanceFile={(file) => loadSupplemental(file, 'attendance')} onDealerFile={(file) => loadSupplemental(file, 'dealers')}
-        loading={loading} supplementalLoading={supplementalLoading} supplementalProgress={supplementalProgress} progress={progress} report={report} attendance={attendance} dealers={dealers}/>
+      {view !== 'distributor-sales' && <UploadPanel onFile={handleReport} onAttendanceFile={(file) => loadSupplemental(file, 'attendance')} onDealerFile={(file) => loadSupplemental(file, 'dealers')}
+        loading={loading} supplementalLoading={supplementalLoading} supplementalProgress={supplementalProgress} progress={progress} report={report} attendance={attendance} dealers={dealers}/>}
       {error && <div className="notice error">{error}</div>}
       {view === 'tour' && <TourPlan dealers={dealers} report={report} attendance={attendance}/>}
       {view === 'joint-working' && <JointWorkingKpi report={report}/>}
@@ -174,6 +176,7 @@ export default function App() {
       {view === 'comp-off' && <CompOffReport report={report} attendance={attendance}/>}
       {view === 'location-master' && <LocationMaster onLoaded={setLocationRecords}/>}
       {view === 'employee-tour' && <EmployeeTourPlanReport report={report} attendance={attendance} dealers={dealers}/>}
+      {view === 'distributor-sales' && <DistributorSales/>}
       {report && view === 'dashboard' && <>
         <FilterPanel indexes={report.indexes} filters={filters} setFilters={setFilters} clear={() => setFilters(emptyFilters)} locationReady={Boolean(locationRecords)}/>
         {report.missingGpsCount > 0 && <div className="notice">{report.missingGpsCount.toLocaleString()} records have invalid or incomplete GPS. They remain available in the table but are excluded from route points.</div>}
