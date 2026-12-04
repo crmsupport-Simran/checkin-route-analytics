@@ -36,6 +36,20 @@ const cellNumber = (row,index) => {
   const accounting=/^\(.*\)$/.test(text); const number=Number(accounting?text.slice(1,-1):text);
   return Number.isFinite(number)?(accounting?-number:number):null;
 };
+function annualCellNumber(row,index,monthColumns) {
+  const cell=row.cells[index-1],formula=String(cell?.f||'').replace(/^=/,'').trim();
+  const match=formula.match(/^\+?SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)$/i);
+  if(match&&Number(match[2])===row.number&&Number(match[4])===row.number){
+    const start=XLSX.utils.decode_col(match[1])+1,end=XLSX.utils.decode_col(match[3])+1;
+    if(start<=end&&monthColumns.some(column=>column.index>=start&&column.index<=end)){
+      let total=0;
+      for(let column=start;column<=end;column++)total+=cellNumber(row,column)||0;
+      return{amount:total,source:'Formula recalculated from month cells'};
+    }
+  }
+  if(formula&&(cell?.v==null||cell.v===''))return{amount:null,source:'Formula result unavailable'};
+  return{amount:cellNumber(row,index),source:'Annual source column'};
+}
 function monthFromHeader(value) {
   const match=headerKey(value).match(/^(JANUARY|JAN|FEBRUARY|FEB|MARCH|MAR|APRIL|APR|MAY|JUNE|JUN|JULY|JUL|AUGUST|AUG|SEPTEMBER|SEPT|SEP|OCTOBER|OCT|NOVEMBER|NOV|DECEMBER|DEC)(20\d{2}|\d{2})$/);
   if(!match)return null; const index=MONTH_INDEX.get(match[1]); const yy=match[2];
@@ -61,9 +75,9 @@ function addDistributor(distributors,code,name,dealerCode,dealerName,dealerIdent
   const d=distributors.get(k); if(!d.name&&name)d.name=normalize(name); const dealer=dealerIdentity; d.dealers.add(dealer); if(!d.dealerCodes.has(dealer))d.dealerCodes.set(dealer,normalize(dealerCode));
   if(dealerName){const n=normalize(dealerName);d.dealerNameVariants.set(dealer,new Set([...(d.dealerNameVariants.get(dealer)||[]),n]));d.dealerNames.set(dealer,n);} return d;
 }
-function addAnnualTotal(distributor,period,segmentName,amount) {
-  if(!distributor.annualTotals.has(period.key))distributor.annualTotals.set(period.key,{label:period.label,segmentTotals:Object.fromEntries(SEGMENTS.map(segment=>[segment.name,0])),availableSegments:new Set()});
-  const totals=distributor.annualTotals.get(period.key);totals.segmentTotals[segmentName]+=amount;totals.availableSegments.add(segmentName);
+function addAnnualTotal(distributor,period,segmentName,amount,source) {
+  if(!distributor.annualTotals.has(period.key))distributor.annualTotals.set(period.key,{label:period.label,segmentTotals:Object.fromEntries(SEGMENTS.map(segment=>[segment.name,0])),availableSegments:new Set(),sources:{}});
+  const totals=distributor.annualTotals.get(period.key);totals.segmentTotals[segmentName]+=amount;totals.availableSegments.add(segmentName);if(source==='Formula recalculated from month cells')totals.sources[segmentName]=source;else totals.sources[segmentName]||=source;
 }
 function importRows(rows,fileName) {
   if(!rows.length)throw new Error('The workbook has no worksheets.');
@@ -87,7 +101,7 @@ function importRows(rows,fileName) {
       const dealerIdentity=dealerCode?key(dealerCode):dealerName?`NAME:${key(dealerName)}`:`MISSING:${sheet.name}:${row.number}`;
       if(!dealerCode){warnings.missingDealerCodes++;warnFor(warningByDistributor,distributorCode).missingDealerCodes++;}
       const dist=addDistributor(distributors,distributorCode,distributorName,dealerCode,dealerName,dealerIdentity);
-      if(mode==='mis'&&segment){for(const annual of annualColumns){const amount=cellNumber(row,annual.index);if(amount==null){warnings.invalidAmounts++;warnFor(warningByDistributor,distributorCode).invalidAmounts++;continue;}addAnnualTotal(dist,annual.period,segment.name,amount);}}
+      if(mode==='mis'&&segment){for(const annual of annualColumns){const parsed=annualCellNumber(row,annual.index,monthColumns),amount=parsed.amount;if(amount==null){warnings.invalidAmounts++;warnFor(warningByDistributor,distributorCode).invalidAmounts++;continue;}addAnnualTotal(dist,annual.period,segment.name,amount,parsed.source);}}
       const add=(period,segmentName,value)=>{const code=normalize(dealerCode),recordKey=[key(distributorCode),dealerIdentity,period.year,period.monthIndex].join('\u0000');let record=records.get(recordKey);if(!record){record=makeRecord({distributorCode,distributorName:dist.name,dealerCode:dist.dealerCodes.get(dealerIdentity)??code,dealerName:dist.dealerNames.get(dealerIdentity)||dealerName,dealerIdentity,period});records.set(recordKey,record);}const amount=cellNumber(row,value);if(amount==null){warnings.invalidAmounts++;warnFor(warningByDistributor,distributorCode).invalidAmounts++;return;}if(record[segmentName]){warnings.duplicateRowsSummed++;warnFor(warningByDistributor,distributorCode).duplicateRowsSummed++;}record[segmentName]+=amount;};
       if(mode==='normalized'){
         const period=monthYear(rowValue(row,pick(headers,'MONTH')),rowValue(row,pick(headers,'YEAR')));if(!period){warnings.skippedRows++;warnFor(warningByDistributor,distributorCode).skippedRows++;continue;}
@@ -105,7 +119,7 @@ function importRows(rows,fileName) {
   const allPeriods=[...periods.values()].sort((a,b)=>a.year-b.year||a.monthIndex-b.monthIndex);
   for(const d of distributors.values())for(const dealer of d.dealers)for(const period of allPeriods){const k=[key(d.code),dealer,period.year,period.monthIndex].join('\u0000');if(!records.has(k))records.set(k,makeRecord({distributorCode:d.code,distributorName:d.name,dealerCode:d.dealerCodes.get(dealer)??dealer,dealerName:d.dealerNames.get(dealer)||'',dealerIdentity:dealer,period}));}
   const sorted=[...records.values()].sort((a,b)=>a.distributorCode.localeCompare(b.distributorCode)||a.dealerName.localeCompare(b.dealerName)||a.dealerCode.localeCompare(b.dealerCode)||a.year-b.year||a.monthIndex-b.monthIndex);
-  dataset={id:crypto.randomUUID(),fileName,sourceType,importedAt:new Date().toISOString(),distributors:[...distributors.values()].map(d=>({code:d.code,name:d.name,dealerCount:d.dealers.size,annualTotals:Object.fromEntries([...d.annualTotals].map(([year,value])=>[year,{label:value.label,segmentTotals:value.segmentTotals,availableSegments:[...value.availableSegments]}])),warnings:{...warnFor(warningByDistributor,d.code),dealerNameConflicts:[...d.dealerNameVariants.values()].filter(v=>v.size>1).length}})).sort((a,b)=>a.name.localeCompare(b.name)||a.code.localeCompare(b.code)),dealerCount:new Set(sorted.map(r=>`${key(r.distributorCode)}\u0000${r.dealerIdentity}`)).size,records:sorted,months:allPeriods.map(p=>({month:p.month,year:p.year,label:`${p.month} ${p.year}`})),warnings};
+  dataset={id:crypto.randomUUID(),fileName,sourceType,importedAt:new Date().toISOString(),distributors:[...distributors.values()].map(d=>({code:d.code,name:d.name,dealerCount:d.dealers.size,annualTotals:Object.fromEntries([...d.annualTotals].map(([year,value])=>[year,{label:value.label,segmentTotals:value.segmentTotals,availableSegments:[...value.availableSegments],sources:value.sources}])),warnings:{...warnFor(warningByDistributor,d.code),dealerNameConflicts:[...d.dealerNameVariants.values()].filter(v=>v.size>1).length}})).sort((a,b)=>a.name.localeCompare(b.name)||a.code.localeCompare(b.code)),dealerCount:new Set(sorted.map(r=>`${key(r.distributorCode)}\u0000${r.dealerIdentity}`)).size,records:sorted,months:allPeriods.map(p=>({month:p.month,year:p.year,label:`${p.month} ${p.year}`})),warnings};
   return summary();
 }
 function summary(){return dataset?{id:dataset.id,fileName:dataset.fileName,sourceType:dataset.sourceType,importedAt:dataset.importedAt,distributorCount:dataset.distributors.length,distributors:dataset.distributors,dealerCount:dataset.dealerCount,recordCount:dataset.records.length,months:dataset.months,warnings:dataset.warnings}:null;}
@@ -128,26 +142,34 @@ export function queryDistributorAnnualTotals({distributor,fiscalYear}={}){
   const selected=dataset.distributors.find(item=>key(item.code)===distributorKey);
   if(!selected)throw new Error('Choose a distributor from this upload.');
   const annual=selected.annualTotals?.[fiscalYear],monthlyTotals=Object.fromEntries(SEGMENTS.map(segment=>[segment.name,0]));
+  const monthLabels=dataset.months.filter(period=>(period.year===startYear&&MONTH_INDEX.get(period.month.toUpperCase())>=3)||(period.year===endYear&&MONTH_INDEX.get(period.month.toUpperCase())<3)).map(period=>period.label);
   for(const record of dataset.records){
     if(key(record.distributorCode)!==distributorKey)continue;
     const inYear=(record.year===startYear&&record.monthIndex>=3)||(record.year===endYear&&record.monthIndex<3);
     if(!inYear)continue;
     SEGMENTS.forEach(segment=>{monthlyTotals[segment.name]+=record[segment.name]||0;});
   }
-  const segmentTotals={},sources={};
+  const segmentTotals={},sources={},annualSegmentTotals={},annualSources={},varianceSegmentTotals={};
   for(const segment of SEGMENTS){
     const available=Boolean(annual?.availableSegments.includes(segment.name));
     const annualValue=available?annual.segmentTotals[segment.name]:null;
     const monthValue=monthlyTotals[segment.name];
+    annualSegmentTotals[segment.name]=annualValue;
+    annualSources[segment.name]=annual?.sources?.[segment.name]||(available?'Annual source column':'No MIS annual source');
     if(annualValue!==null&&annualValue!==0){segmentTotals[segment.name]=annualValue;sources[segment.name]='Annual source column';}
     else if(monthValue!==0){segmentTotals[segment.name]=monthValue;sources[segment.name]='Uploaded-month FY-to-date';}
     else if(available){segmentTotals[segment.name]=annualValue;sources[segment.name]='Annual source column (0)';}
     else{segmentTotals[segment.name]=null;sources[segment.name]='No source value for this FY';}
+    varianceSegmentTotals[segment.name]=available&&monthLabels.length?monthValue-annualValue:null;
   }
   const availableSegments=SEGMENTS.map(segment=>segment.name).filter(name=>segmentTotals[name]!==null);
-  const monthLabels=dataset.months.filter(period=>(period.year===startYear&&MONTH_INDEX.get(period.month.toUpperCase())>=3)||(period.year===endYear&&MONTH_INDEX.get(period.month.toUpperCase())<3)).map(period=>period.label);
+  const annualAvailableSegments=SEGMENTS.map(segment=>segment.name).filter(name=>annualSegmentTotals[name]!==null);
+  const comparableSegments=SEGMENTS.map(segment=>segment.name).filter(name=>varianceSegmentTotals[name]!==null);
   const uniqueSources=[...new Set(availableSegments.map(name=>sources[name]))];
-  return{fiscalYear,label:annual?.label||`FY ${startYear}–${String(endYear).slice(-2)}`,segmentTotals,sources,availableSegments,total:availableSegments.reduce((sum,name)=>sum+segmentTotals[name],0),uploadedMonths:monthLabels,usesMonthlyFallback:uniqueSources.some(value=>value==='Uploaded-month FY-to-date'),hasMixedSources:uniqueSources.length>1};
+  const annualTotal=annualAvailableSegments.length?annualAvailableSegments.reduce((sum,name)=>sum+annualSegmentTotals[name],0):null;
+  const monthlyTotal=monthLabels.length?Object.values(monthlyTotals).reduce((sum,value)=>sum+value,0):null;
+  const varianceTotal=comparableSegments.length?comparableSegments.reduce((sum,name)=>sum+varianceSegmentTotals[name],0):null;
+  return{fiscalYear,label:annual?.label||`FY ${startYear}–${String(endYear).slice(-2)}`,segmentTotals,sources,availableSegments,total:monthlyTotal??annualTotal??0,uploadedMonths:monthLabels,usesMonthlyFallback:uniqueSources.some(value=>value==='Uploaded-month FY-to-date'),hasMixedSources:uniqueSources.length>1,annualSegmentTotals,annualSources,annualAvailableSegments,annualTotal,monthlySegmentTotals:monthlyTotals,monthlyTotal,varianceSegmentTotals,varianceTotal,comparableSegments};
 }
 const csvCell=value=>{if(typeof value==='number'&&Number.isFinite(value))return String(value);let text=String(value??'');if(/^[\s\u0000-\u001f]*[=+@\-]/.test(text))text=`'${text}`;return `"${text.replace(/"/g,'""')}"`;};
 export function exportDistributorCsv({distributor,month=''}={}){

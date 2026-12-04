@@ -66,9 +66,29 @@ test('browser importer keeps MIS annual columns separate from uploaded-month row
   assert.equal(Object.values(current.totals).reduce((sum,value)=>sum+value,0),24);
   const currentFY=queryDistributorAnnualTotals({distributor:'P-1',fiscalYear:'2026-27'});
   assert.equal(currentFY.total,24);
+  assert.equal(currentFY.annualTotal,0);
+  assert.equal(currentFY.monthlyTotal,24);
+  assert.equal(currentFY.varianceTotal,24);
   assert.equal(currentFY.usesMonthlyFallback,true);
   assert.deepEqual(currentFY.uploadedMonths,['April 2026']);
   assert.equal(currentFY.sources['WATER TANK'],'Uploaded-month FY-to-date');
+});
+
+test('browser importer recalculates supported annual SUM formulas for segment comparison',async()=>{
+  const book=XLSX.utils.book_new();
+  const sheet=XLSX.utils.aoa_to_sheet([
+    ['USER NAME','CHANNEL PARTNER NAME','DEALER ID','DEALER NAME','YEARLY-2026-2027','APR-2026','OCT-2026'],
+    ['P-1','Pearl Distributor','D-1','Dealer A',null,10,25],
+  ]);
+  sheet.E2={t:'n',v:0,f:'SUM(F2:G2)'};
+  XLSX.utils.book_append_sheet(book,sheet,'PTMT');
+  const bytes=XLSX.write(book,{type:'array',bookType:'xlsx'});
+  await importDistributorWorkbook({name:'annual-formula.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes});
+  const result=queryDistributorAnnualTotals({distributor:'P-1',fiscalYear:'2026-27'});
+  assert.equal(result.annualSegmentTotals.PTMT,35);
+  assert.equal(result.monthlySegmentTotals.PTMT,35);
+  assert.equal(result.varianceSegmentTotals.PTMT,0);
+  assert.equal(result.annualSources.PTMT,'Formula recalculated from month cells');
 });
 
 test('browser importer includes sales rows with a missing dealer code in totals',async()=>{
