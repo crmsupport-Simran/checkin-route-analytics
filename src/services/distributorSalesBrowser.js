@@ -118,6 +118,35 @@ export function queryDistributorRows({distributor,month='',search='',page=1,page
   if(!dataset)throw new Error('Upload an All Segment workbook to get started.');const dk=key(distributor),q=key(search);const all=dataset.records.filter(r=>key(r.distributorCode)===dk&&(!month||`${r.month} ${r.year}`===month)&&(!q||key(`${r.dealerCode} ${r.dealerName}`).includes(q)));
   const safePage=Math.max(1,Number(page)||1),size=Math.min(200,Math.max(1,Number(pageSize)||50));return{total:all.length,page:safePage,pageSize:size,dealerCount:new Set(all.map(r=>key(r.dealerCode))).size,totals:Object.fromEntries(SEGMENTS.map(s=>[s.name,all.reduce((n,r)=>n+r[s.name],0)])),rows:all.slice((safePage-1)*size,safePage*size).map(({monthIndex,...r})=>r)};
 }
+export function queryDistributorAnnualTotals({distributor,fiscalYear}={}){
+  if(!dataset)throw new Error('Upload an All Segment workbook to get started.');
+  const distributorKey=key(distributor),match=String(fiscalYear||'').match(/^(20\d{2})-(\d{2})$/);
+  if(!match)throw new Error('Choose a valid financial year.');
+  const startYear=Number(match[1]),endYear=startYear+1;
+  const selected=dataset.distributors.find(item=>key(item.code)===distributorKey);
+  if(!selected)throw new Error('Choose a distributor from this upload.');
+  const annual=selected.annualTotals?.[fiscalYear],monthlyTotals=Object.fromEntries(SEGMENTS.map(segment=>[segment.name,0]));
+  for(const record of dataset.records){
+    if(key(record.distributorCode)!==distributorKey)continue;
+    const inYear=(record.year===startYear&&record.monthIndex>=3)||(record.year===endYear&&record.monthIndex<3);
+    if(!inYear)continue;
+    SEGMENTS.forEach(segment=>{monthlyTotals[segment.name]+=record[segment.name]||0;});
+  }
+  const segmentTotals={},sources={};
+  for(const segment of SEGMENTS){
+    const available=Boolean(annual?.availableSegments.includes(segment.name));
+    const annualValue=available?annual.segmentTotals[segment.name]:null;
+    const monthValue=monthlyTotals[segment.name];
+    if(annualValue!==null&&annualValue!==0){segmentTotals[segment.name]=annualValue;sources[segment.name]='Annual source column';}
+    else if(monthValue!==0){segmentTotals[segment.name]=monthValue;sources[segment.name]='Uploaded-month FY-to-date';}
+    else if(available){segmentTotals[segment.name]=annualValue;sources[segment.name]='Annual source column (0)';}
+    else{segmentTotals[segment.name]=null;sources[segment.name]='No source value for this FY';}
+  }
+  const availableSegments=SEGMENTS.map(segment=>segment.name).filter(name=>segmentTotals[name]!==null);
+  const monthLabels=dataset.months.filter(period=>(period.year===startYear&&MONTH_INDEX.get(period.month.toUpperCase())>=3)||(period.year===endYear&&MONTH_INDEX.get(period.month.toUpperCase())<3)).map(period=>period.label);
+  const uniqueSources=[...new Set(availableSegments.map(name=>sources[name]))];
+  return{fiscalYear,label:annual?.label||`FY ${startYear}–${String(endYear).slice(-2)}`,segmentTotals,sources,availableSegments,total:availableSegments.reduce((sum,name)=>sum+segmentTotals[name],0),uploadedMonths:monthLabels,usesMonthlyFallback:uniqueSources.some(value=>value==='Uploaded-month FY-to-date'),hasMixedSources:uniqueSources.length>1};
+}
 const csvCell=value=>{if(typeof value==='number'&&Number.isFinite(value))return String(value);let text=String(value??'');if(/^[\s\u0000-\u001f]*[=+@\-]/.test(text))text=`'${text}`;return `"${text.replace(/"/g,'""')}"`;};
 export function exportDistributorCsv({distributor,month=''}={}){
   if(!dataset)throw new Error('Upload an All Segment workbook to get started.');const rows=dataset.records.filter(r=>key(r.distributorCode)===key(distributor)&&(!month||`${r.month} ${r.year}`===month));

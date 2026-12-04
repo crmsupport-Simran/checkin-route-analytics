@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { exportDistributorCsv, importDistributorWorkbook, queryDistributorRows } from '../src/services/distributorSalesBrowser.js';
+import { exportDistributorCsv, importDistributorWorkbook, queryDistributorAnnualTotals, queryDistributorRows } from '../src/services/distributorSalesBrowser.js';
 
 function workbookFile(){
   const book=XLSX.utils.book_new();
@@ -45,15 +45,15 @@ test('browser importer accepts the normalized month-wise workbook layout',async(
 
 test('browser importer keeps MIS annual columns separate from uploaded-month rows',async()=>{
   const book=XLSX.utils.book_new();
-  const add=(sheet,annualHeader,annualValue,monthly)=>XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
-    ['USER NAME','CHANNEL PARTNER NAME','DEALER ID','DEALER NAME',...(annualHeader?[annualHeader]:[]),'APR-26'],
-    ['P-1','Pearl Distributor','D-1','Dealer A',...(annualHeader?[annualValue]:[]),monthly],
+  const add=(sheet,annualFields,monthly)=>XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+    ['USER NAME','CHANNEL PARTNER NAME','DEALER ID','DEALER NAME',...annualFields.map(field=>field.header),'APR-26'],
+    ['P-1','Pearl Distributor','D-1','Dealer A',...annualFields.map(field=>field.value),monthly],
   ]),sheet);
-  add('PTMT','YEARLY-2025-2026',100,10);
-  add('CP BATH FITTING','YEAR-2025-26',20,2);
-  add('SANITARY WARE','YEARLY-2025-26',30,3);
-  add('CPVC PIPE','YEARLY-2025-2026',40,4);
-  add('WATER TANK',null,null,5);
+  add('PTMT',[{header:'YEARLY-2025-2026',value:100},{header:'YEARLY-2026-2027',value:0}],10);
+  add('CP BATH FITTING',[{header:'YEAR-2025-26',value:20},{header:'YEAR-2026-27',value:0}],2);
+  add('SANITARY WARE',[{header:'YEARLY-2025-26',value:30},{header:'YEARLY-2026-27',value:0}],3);
+  add('CPVC PIPE',[{header:'YEARLY-2025-2026',value:40},{header:'YEARLY-2026-2027',value:0}],4);
+  add('WATER TANK',[{header:'YEARLY-2026-2027',value:0}],5);
   const bytes=XLSX.write(book,{type:'array',bookType:'xlsx'});
   const summary=await importDistributorWorkbook({name:'all-segment.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes});
   const distributor=summary.distributors.find(item=>item.code==='P-1');
@@ -64,4 +64,9 @@ test('browser importer keeps MIS annual columns separate from uploaded-month row
   assert.equal(current.totals.PTMT,10);
   assert.equal(current.totals['WATER TANK'],5);
   assert.equal(Object.values(current.totals).reduce((sum,value)=>sum+value,0),24);
+  const currentFY=queryDistributorAnnualTotals({distributor:'P-1',fiscalYear:'2026-27'});
+  assert.equal(currentFY.total,24);
+  assert.equal(currentFY.usesMonthlyFallback,true);
+  assert.deepEqual(currentFY.uploadedMonths,['April 2026']);
+  assert.equal(currentFY.sources['WATER TANK'],'Uploaded-month FY-to-date');
 });
