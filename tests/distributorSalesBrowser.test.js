@@ -42,3 +42,26 @@ test('browser importer accepts the normalized month-wise workbook layout',async(
   assert.equal(result.rows[0].PTMT,55);
   assert.equal(result.rows[0].dealerCode,'D-1');
 });
+
+test('browser importer keeps MIS annual columns separate from uploaded-month rows',async()=>{
+  const book=XLSX.utils.book_new();
+  const add=(sheet,annualHeader,annualValue,monthly)=>XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+    ['USER NAME','CHANNEL PARTNER NAME','DEALER ID','DEALER NAME',...(annualHeader?[annualHeader]:[]),'APR-26'],
+    ['P-1','Pearl Distributor','D-1','Dealer A',...(annualHeader?[annualValue]:[]),monthly],
+  ]),sheet);
+  add('PTMT','YEARLY-2025-2026',100,10);
+  add('CP BATH FITTING','YEAR-2025-26',20,2);
+  add('SANITARY WARE','YEARLY-2025-26',30,3);
+  add('CPVC PIPE','YEARLY-2025-2026',40,4);
+  add('WATER TANK',null,null,5);
+  const bytes=XLSX.write(book,{type:'array',bookType:'xlsx'});
+  const summary=await importDistributorWorkbook({name:'all-segment.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes});
+  const distributor=summary.distributors.find(item=>item.code==='P-1');
+  const current=queryDistributorRows({distributor:'P-1',month:'April 2026'});
+  const prior=distributor.annualTotals['2025-26'];
+  assert.deepEqual(prior.availableSegments,['PTMT','CP BATH FITTING','SANITARY WARE','CPVC PIPE']);
+  assert.equal(Object.values(prior.segmentTotals).reduce((sum,value)=>sum+value,0),190);
+  assert.equal(current.totals.PTMT,10);
+  assert.equal(current.totals['WATER TANK'],5);
+  assert.equal(Object.values(current.totals).reduce((sum,value)=>sum+value,0),24);
+});
