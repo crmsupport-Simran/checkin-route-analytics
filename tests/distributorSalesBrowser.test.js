@@ -70,3 +70,21 @@ test('browser importer keeps MIS annual columns separate from uploaded-month row
   assert.deepEqual(currentFY.uploadedMonths,['April 2026']);
   assert.equal(currentFY.sources['WATER TANK'],'Uploaded-month FY-to-date');
 });
+
+test('browser importer includes sales rows with a missing dealer code in totals',async()=>{
+  const book=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+    ['USER NAME','CHANNEL PARTNER NAME','DEALER ID','DEALER NAME','YEARLY-2026-2027','APR-2026','OCT-2026'],
+    ['P-1','Pearl Distributor',null,'Dealer Without Code',0,10,25],
+  ]),'PTMT');
+  const bytes=XLSX.write(book,{type:'array',bookType:'xlsx'});
+  const summary=await importDistributorWorkbook({name:'missing-dealer-code.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes});
+  const april=queryDistributorRows({distributor:'P-1',month:'April 2026'});
+  assert.equal(april.totals.PTMT,10);
+  assert.equal(april.dealerCount,1);
+  assert.equal(april.rows[0].dealerCode,'');
+  assert.equal(summary.warnings.missingDealerCodes,1);
+  const currentFY=queryDistributorAnnualTotals({distributor:'P-1',fiscalYear:'2026-27'});
+  assert.equal(currentFY.total,35);
+  assert.deepEqual(currentFY.uploadedMonths,['April 2026','October 2026']);
+});
