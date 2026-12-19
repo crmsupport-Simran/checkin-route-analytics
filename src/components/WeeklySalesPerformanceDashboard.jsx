@@ -21,6 +21,7 @@ import {
 } from '../services/weeklySalesPerformanceAddon';
 import { csvValue } from '../utils/formatUtils';
 import { parseSupplemental } from '../services/supplementalLoader';
+import '../weekly-reconciliation.css';
 
 const monthLabel = (key) => {
   if (!key) return '';
@@ -293,19 +294,19 @@ export default function WeeklySalesPerformanceDashboard({ report, dealerMaster =
         {ncotError && <p className="weekly-order-error" role="alert">{ncotError}</p>}
       </section>
       </div>
-      {secondaryOrders && selectedReconciliation && <section className="card weekly-order-upload" aria-label="Weekly order reconciliation">
-        <div><span className="eyebrow">SOURCE RECONCILIATION</span><h3>ZM-wise order and counter totals</h3>
+      {secondaryOrders && selectedReconciliation && <section className="card weekly-reconciliation" aria-label="Weekly order reconciliation">
+        <div className="weekly-reconciliation-heading"><div><span className="eyebrow">SOURCE RECONCILIATION</span><h3>ZM-wise order and counter totals</h3>
           <p>Distinct counters are counted once per week within each ZM. Counter-days count each date and counter once. Basic sale sums each distinct matched Order ID once, including separate orders on the same counter-day.</p></div>
-        <label>Week <select value={reconciliationWeek} onChange={(event) => setReconciliationWeek(event.target.value)}>{addon.weeks.map((week) => <option key={week.key} value={week.key}>{week.label}</option>)}</select></label>
+        <label>Week <select value={reconciliationWeek} onChange={(event) => setReconciliationWeek(event.target.value)}>{addon.weeks.map((week) => <option key={week.key} value={week.key}>{week.label}</option>)}</select></label></div>
         <div className="table-scroll"><table className="q3-bucket-table"><thead><tr><th>ZM</th><th>Distinct counters</th><th>Counter-days</th><th>Order IDs</th><th>Basic sale</th></tr></thead>
           <tbody>{selectedReconciliation.zones.map((zone) => <tr key={zone.zone}><th>{zone.zone}</th><td>{zone.counters.toLocaleString('en-IN')}</td><td>{zone.counterDays.toLocaleString('en-IN')}</td><td>{zone.orderCount.toLocaleString('en-IN')}</td><td>{zone.amount == null ? 'Pending' : zone.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td></tr>)}
           <tr><th>Grand total (ZM subtotals)</th>{['counters', 'counterDays', 'orderCount', 'amount'].map((field) => <td key={field}>{selectedReconciliation.zones.some((zone) => zone[field] == null) ? 'Pending' : selectedReconciliation.zones.reduce((sum, zone) => sum + zone[field], 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td>)}</tr></tbody>
         </table></div>
-        <p>Use the detail export to check repeated counter-days against the original order IDs and source rows.</p>
+        <div className="weekly-reconciliation-footer"><p>Use the detail export to check repeated counter-days against the original order IDs and source rows.</p>
         <button className="secondary" onClick={() => downloadCsv([
           ['Week', 'Date', 'ZM', 'Dealer ID', 'Company', 'Order ID', 'Basic Order Value', 'Order Source Row', 'Check-In Source Row', 'Match Method', 'Orders on Counter Day'],
           ...selectedReconciliation.detail.map((row) => [row.week, row.date, row.zone, row.dealerId, row.company, row.orderId, row.basicAmount, row.orderSourceRow, row.checkInSourceRow, row.matchMethod, row.ordersOnCounterDay]),
-        ], `weekly-order-reconciliation-${month}-${reconciliationWeek}.csv`)}>Download reconciliation CSV</button>
+        ], `weekly-order-reconciliation-${month}-${reconciliationWeek}.csv`)}>Download reconciliation CSV</button></div>
       </section>}
       <div className="table-scroll"><table className="q3-bucket-table weekly-sales-table"><thead><tr><th rowSpan="2">KPI</th>{addon.weeks.map((week) => <th key={week.key} colSpan="2">{week.label}</th>)}<th rowSpan="2" className="weekly-month-total">MONTH TOTAL</th></tr><tr>{addon.weeks.flatMap((week) => [<th key={`${week.key}-plan`}>PLAN</th>, <th key={`${week.key}-actual`}>ACTUAL</th>])}</tr></thead>
         <tbody>{addon.rows.map((row) => <tr key={row.key}><th><span>{row.label}</span><small>{row.actualSource}</small></th>{addon.weeks.flatMap((week) => {
