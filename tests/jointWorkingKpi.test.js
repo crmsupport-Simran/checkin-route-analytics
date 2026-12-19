@@ -121,7 +121,7 @@ test('territory Q2 accepts a mixed Joint Working designation with an approved BD
   const managerAndTerritory = calculateJointWorkingKpis(prepared, '2026-10', { includeTerritory: true });
 
   assert.equal(managersOnly.values.q2.week1, 0);
-  assert.equal(managerAndTerritory.values.q1.week1, 0);
+  assert.equal(managerAndTerritory.values.q1.week1, 1);
   assert.equal(managerAndTerritory.values.q2.week1, 1);
   assert.equal(managerAndTerritory.details.q2SourceRowsByBucket.week1.length, 1);
 });

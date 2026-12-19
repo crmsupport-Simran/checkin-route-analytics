@@ -51,8 +51,8 @@ test('secondary-order weekly date uses Date Created and ignores its time compone
 
 test('weekly Q.4/Q.5 count approved or pending same-day Visit Orders matched to secondary Check-Ins', () => {
   const sourceRows = [
-    { date: '01/10/2026', salesUserName: 'Senior', empId: '1', type: 'DEALER', typeId: 'R-1', designation: 'MANAGER-SALES', jointWorking: 'YES', designationSalesType: 'SECONDARY' },
-    { date: '08/10/2026', salesUserName: 'Senior', empId: '1', type: 'DEALER', typeId: 'R-2', designation: 'MANAGER-SALES', jointWorking: 'YES', designationSalesType: 'SECONDARY' },
+    { date: '01/10/2026', salesUserName: 'Senior', empId: '1', type: 'DEALER', typeId: 'R-1', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'SECONDARY' },
+    { date: '08/10/2026', salesUserName: 'Senior', empId: '1', type: 'DEALER', typeId: 'R-2', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'SECONDARY' },
     { date: '09/10/2026', salesUserName: 'Senior', empId: '1', type: 'DEALER', typeId: 'R-3', designation: 'MANAGER-SALES', jointWorking: 'NO', designationSalesType: 'SECONDARY' },
   ];
   const prepared = prepareQ1Q3ReportRows(sourceRows);
@@ -77,8 +77,8 @@ test('weekly Q.4/Q.5 count approved or pending same-day Visit Orders matched to 
 
 test('SORD-173583 matches the BAM DEV check-in Dealer ID instead of the other same-day retailer', () => {
   const prepared = prepareQ1Q3ReportRows([
-    { sourceIndex: 1574, date: '05-12-2026 16:44:16', salesUserName: 'Kunal', empId: '2526', type: 'DEALER', typeId: '58029', companyName: 'PUNJAB HARDWARE STORE AS MASSEWAL', jointWorking: 'YES', designationSalesType: 'Secondary' },
-    { sourceIndex: 1578, date: '05-12-2026 14:03:31', salesUserName: 'Kunal', empId: '2526', type: 'DEALER', typeId: '46291', companyName: 'BAM DEV TRADERS ( AS)', jointWorking: 'YES', designationSalesType: 'Secondary' },
+    { sourceIndex: 1574, date: '05-12-2026 16:44:16', salesUserName: 'Kunal', empId: '2526', type: 'DEALER', typeId: '58029', companyName: 'PUNJAB HARDWARE STORE AS MASSEWAL', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'Secondary' },
+    { sourceIndex: 1578, date: '05-12-2026 14:03:31', salesUserName: 'Kunal', empId: '2526', type: 'DEALER', typeId: '46291', companyName: 'BAM DEV TRADERS ( AS)', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'Secondary' },
   ]);
   // The order is punched by the salesperson; the Joint Working check-in is under the SSP.
   const orders = { records: [{ sourceRow: 309, orderId: 'SORD-173583', dateKey: '2026-12-05', empId: '2777', dealerId: '46291', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 15881 }] };
@@ -94,8 +94,8 @@ test('SORD-173583 matches the BAM DEV check-in Dealer ID instead of the other sa
 
 test('converted inquiry orders match their same-day Joint Working counter by dealer contact details', () => {
   const prepared = prepareQ1Q3ReportRows([
-    { sourceIndex: 0, date: '05-12-2026 11:00:00', salesUserName: 'Kunal', empId: '2526', type: 'ENQUIRY', typeId: 'ENQ-11597', companyName: 'Sri Nandi hardware', mobile: '9916061626', jointWorking: 'YES', designationSalesType: 'Secondary' },
-    { sourceIndex: 1, date: '05-12-2026 12:00:00', salesUserName: 'Kunal', empId: '2526', type: 'ENQUIRY', typeId: 'ENQ-11598', companyName: 'Other Counter', mobile: '9000000000', jointWorking: 'YES', designationSalesType: 'Secondary' },
+    { sourceIndex: 0, date: '05-12-2026 11:00:00', salesUserName: 'Kunal', empId: '2526', type: 'ENQUIRY', typeId: 'ENQ-11597', companyName: 'Sri Nandi hardware', mobile: '9916061626', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'Secondary' },
+    { sourceIndex: 1, date: '05-12-2026 12:00:00', salesUserName: 'Kunal', empId: '2526', type: 'ENQUIRY', typeId: 'ENQ-11598', companyName: 'Other Counter', mobile: '9000000000', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'Secondary' },
   ]);
   const orders = { records: [{ sourceRow: 2, orderId: 'SORD-175235', dateKey: '2026-12-05', empId: '2526', dealerId: 'RET-101350', companyName: 'SRI NANDI HARDWARE', mobile: '9916061626', address: 'Market Road', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 8748 }] };
   const dealerMaster = [{ accountCode: 'RET-101350', companyName: 'Sri Nandi hardware', mobile: '9916061626', address: 'Market Road' }];
@@ -110,7 +110,7 @@ test('converted inquiry orders match their same-day Joint Working counter by dea
 
 test('same-day Joint Working counter qualifies when the order is punched by another employee or the check-in sales type differs', () => {
   const prepared = prepareQ1Q3ReportRows([
-    { date: '06-10-2026', salesUserName: 'SSP', empId: '100', type: 'DEALER', typeId: 'R-9', companyName: 'Counter Nine', jointWorking: 'YES', designationSalesType: 'Primary' },
+    { date: '06-10-2026', salesUserName: 'SSP', empId: '100', type: 'DEALER', typeId: 'R-9', companyName: 'Counter Nine', designation: 'MANAGER-SALES', jointWorking: 'YES', jointWorkingName: 'BDO', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER', designationSalesType: 'Primary' },
   ]);
   const orders = { records: [{ orderId: 'SORD-9', dateKey: '2026-10-06', empId: '200', dealerId: 'R-9', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 4500 }] };
   const result = calculateWeeklySalesPerformanceAddon(prepared, '2026-10', null, orders);
