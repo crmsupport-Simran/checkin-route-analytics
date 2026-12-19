@@ -18,8 +18,10 @@ test('Q4/Q5 only count same-counter orders from Manager/Territory + Executive/BD
     row('01/10/2026', { sourceIndex: 3, typeId: 'N1', jointWorking: 'NO' }),
     row('01/10/2026', { sourceIndex: 4, typeId: 'X1', jointWorkingDesignation: 'MANAGER-SALES' }),
     row('01/10/2026', { sourceIndex: 5, typeId: 'B1', jointWorkingName: '' }),
+    row('01/10/2026', { sourceIndex: 6, typeId: 'EE', designation: 'EXECUTIVE-SALES', jointWorkingDesignation: 'EXECUTIVE-SALES' }),
+    row('01/10/2026', { sourceIndex: 7, typeId: 'BB', designation: 'BUSINESS DEVELOPMENT OFFICER', jointWorkingDesignation: 'BUSINESS DEVELOPMENT OFFICER' }),
   ];
-  const orders = { records: ['M1','T1','E1','N1','X1','B1'].map((dealerId,i) => ({
+  const orders = { records: ['M1','T1','E1','N1','X1','B1','EE','BB'].map((dealerId,i) => ({
     sourceRow: i+2, orderId: 'SO-'+i, dateKey: '2026-10-01', empId: 'salesperson',
     dealerId, orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: (i+1)*100,
   })) };
