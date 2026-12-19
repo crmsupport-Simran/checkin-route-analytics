@@ -83,7 +83,7 @@ def numbered(items):
 p=doc.add_paragraph(style='Title'); p.add_run('Check In Route Analytics Dashboard SOP')
 p=doc.add_paragraph(); p.paragraph_format.space_after=Pt(12); rr=p.add_run('Dashboard inventory, data sources, business rules, and operating steps'); rr.font.size=Pt(12); rr.font.color.rgb=RGBColor(23,107,135)
 table(['Document control','Details'],[
-('Version / reviewed','3.1 · 19 December 2026'),('Application','Check-In Route Analytics · browser-based CRM analytics'),('Purpose','Explain what each dashboard reports, how it calculates values, what source fields it uses, and how to operate and reconcile it.'),('Rule authority','Current application source code plus user-approved business clarifications recorded during implementation. Where rules differ by report, the report-specific rule is stated separately.')],[1.55,5.9])
+('Version / reviewed','3.2 · 19 December 2026'),('Application','Check-In Route Analytics · browser-based CRM analytics'),('Purpose','Explain what each dashboard reports, how it calculates values, what source fields it uses, and how to operate and reconcile it.'),('Rule authority','Current application source code plus user-approved business clarifications recorded during implementation. Where rules differ by report, the report-specific rule is stated separately.')],[1.55,5.9])
 para('Read this SOP as a guide to the current app. Calculated values come from the workbook loaded in that browser; manual plans and selected manual actuals are separate inputs. The same word, such as “Q1” or “unique,” can mean different things in separate dashboards, so use the report name and scope shown in each section.')
 para('The current light theme follows the official CRM reference: a deep navy vertical navigation rail, compact white content cards, royal-blue active navigation and primary actions, with green reserved for secondary-sales accents. Use Appearance to switch Light, Dark, or System mode; the selection is retained in this browser.')
 
@@ -291,6 +291,15 @@ bullets([
 ])
 para('The bundled source contains 154,797 office records with 19,100 unique valid PIN codes. In the source as bundled, 17,206 PIN codes occur with multiple location rows. These source counts are descriptive; the dashboard recomputes counts from the records currently loaded, including user imports.')
 para('Source: https://github.com/saravanakumargn/All-India-Pincode-Directory')
+
+doc.add_heading('20. Item Master Mapping',level=1)
+para('Open Item Master Mapping in the sidebar. Upload the official Item Master and one or more party files in XLSX, XLS or CSV format. Give each party a unique name, then select Map products. The master requires an Item Code or Product Code and an Item Description or Product Name. Party files require an Item Name, Product Name or Name column. The first matching worksheet is used.')
+bullets([
+'The browser indexes official SKUs and checks exact and normalized codes, unique CRM base codes with supporting product attributes, and unique exact descriptions without a supplied model code. Product type, colour, dimensions, material, grade, brand and recognized segment differences are checked when available. Ambiguous variants and conflicting attributes remain for review.',
+'Search and filter the results, then use Review to inspect candidates or search the official master. Confirm only a valid SKU with no detected attribute conflict. Verification remarks can be entered. Save approved mappings to reuse them for the same party and product in this browser. Reuse checks the current master SKU, name and group. Clear saved mappings removes these local approvals.',
+'Select a party and download Excel. The workbook includes Summary, Mapped Report, Review Candidates and Mapping Dictionary. The report preserves source fields and row references. Unresolved records have blank mapped SKUs. Confidence scores describe matching evidence and do not guarantee identity.',
+'Uploaded workbooks and results stay in browser memory and are cleared when leaving the module or refreshing. Only explicitly saved approvals are stored in browser local storage. No party or master file is uploaded to a server.'
+])
 
 doc.add_heading('Appendix A. Configured designation and exclusion lists',level=1)
 para('Lists below are normalized exact values from the current business-rule configurations. The list named by a report section governs that report; the lists are not interchangeable.')
