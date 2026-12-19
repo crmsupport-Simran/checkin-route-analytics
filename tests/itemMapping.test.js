@@ -33,6 +33,19 @@ test('ambiguous base code requires review and saved approvals remain party scope
   assert.equal(matchItem(row,idx,'B',saved).mappedSku,'');
   assert.notEqual(masterVersion(items),masterVersion([...items,{sku:'OTHER',name:'OTHER'}]));
 });
+
+test('surfaces a unique CRM code with a conflicting description for review',async()=>{
+  const idx=buildItemIndex([{sku:'OYS-2554/CPF',crm:'OYS-2554',name:'OYSTER 2 IN 1 BIB COCK',group:'CP BATH FITTING',brand:'',color:'',segment:''}]);
+  const row={name:'2 IN 1 ANGLE COCK OYS-2554',sku:'',group:'',brand:'',color:'',sourceRow:8,original:{}};
+  const result=matchItem(row,idx,'Singla');
+  assert.equal(result.mappedSku,'OYS-2554/CPF');
+  assert.equal(result.status,'CODE MATCH - REVIEW REQUIRED');
+  assert.match(result.reason,/Product type differs/);
+  const bytes=await exportItemMapping({name:'Singla',fileName:'party.xlsx',sheetName:'Sheet1',rows:[result]},idx,'v1');
+  const wb=XLSX.read(bytes,{type:'array'});
+  assert.equal(XLSX.utils.sheet_to_json(wb.Sheets['Mapped Report'])[0]['Mapped Item Master SKU'],'OYS-2554/CPF');
+  assert.equal(XLSX.utils.sheet_to_json(wb.Sheets['Mapping Dictionary'])[0].Status,'No mapped records');
+});
 test('preserves original party columns and exports valid mapping workbook',async()=>{
   const idx=buildItemIndex(master());
   const parsed=parsePartyItems(buffer([['Item Name','Alias','Quantity','Value'],['ANGLE COCK 15MM','XYZ-456/CPF',5,125.5]]));

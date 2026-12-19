@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 
-export const ITEM_STATUSES = ['VERIFIED EXACT MATCH','HIGH CONFIDENCE MATCH','MANUALLY VERIFIED','MANUAL REVIEW REQUIRED','ATTRIBUTE CONFLICT','MULTIPLE POSSIBLE MATCHES','UNMAPPED'];
+export const ITEM_STATUSES = ['VERIFIED EXACT MATCH','HIGH CONFIDENCE MATCH','MANUALLY VERIFIED','CODE MATCH - REVIEW REQUIRED','MANUAL REVIEW REQUIRED','ATTRIBUTE CONFLICT','MULTIPLE POSSIBLE MATCHES','UNMAPPED'];
 const text = v => v == null ? '' : v instanceof Date ? v.toISOString() : String(v).trim();
 const key = v => text(v).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const header = v => key(v);
@@ -185,13 +185,19 @@ export function matchItem(row,index,party='',approved={}){
     if(checked.valid&&key(checked.item.name)===key(prior.name)&&key(checked.item.group)===key(prior.group))
       return result('MANUALLY VERIFIED','Previously approved mapping','',prior.sku,100);
   }
+  // A unique base code identifies a master record even when the descriptions
+  // disagree. Surface that SKU for reconciliation, without marking it verified.
+  if(!exact.size&&base.size===1&&best){
+    const m=index.items[[...base][0]];
+    if(best.differences.length)
+      return result('CODE MATCH - REVIEW REQUIRED','Unique base code',best.differences.join('; ')+'. Confirm the master description.',m.sku,best.score);
+    return result('HIGH CONFIDENCE MATCH','Unique base code','',m.sku,best.score);
+  }
   if(exact.size===1&&best&&!best.differences.length){
     const m=index.items[[...exact][0]],literal=supplied.some(c=>text(c).toUpperCase()===m.sku.toUpperCase());
     return result(literal?'VERIFIED EXACT MATCH':'HIGH CONFIDENCE MATCH',literal?'Exact SKU':'Normalised SKU','',m.sku,best.score);
   }
   if((exact.size||base.size)&&!usable.length&&best)return result('ATTRIBUTE CONFLICT','Code validation',best.differences.join('; '));
-  if(base.size===1&&!exact.size&&best&&!best.differences.length&&best.sim>=0.6&&itemAttrs(row).type&&itemAttrs(row).type===index.items[[...base][0]].attrs.type)
-    return result('HIGH CONFIDENCE MATCH','Unique CRM code and attributes','',best.sku);
   if(!exact.size&&!base.size&&!supplied.length&&nameMatches.length===1&&best&&!best.differences.length)
     return result('HIGH CONFIDENCE MATCH','Unique exact description','',best.sku);
   if((exact.size||base.size)&&usable.length>1)return result('MULTIPLE POSSIBLE MATCHES','Code candidates','Confirm the correct variant.');
