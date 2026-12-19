@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 
 export const ITEM_STATUSES = ['VERIFIED EXACT MATCH','HIGH CONFIDENCE MATCH','MANUALLY VERIFIED','CODE MATCH - REVIEW REQUIRED','SUGGESTED SKU - REVIEW REQUIRED','MANUAL REVIEW REQUIRED','ATTRIBUTE CONFLICT','MULTIPLE POSSIBLE MATCHES','UNMAPPED'];
-export const isUnverifiedMapping = row => !row.mappedSku || ['CODE MATCH - REVIEW REQUIRED','SUGGESTED SKU - REVIEW REQUIRED'].includes(row.status);
+export const isUnverifiedMapping = row => !row.mappedSku || !['VERIFIED EXACT MATCH','HIGH CONFIDENCE MATCH','MANUALLY VERIFIED'].includes(row.status);
 const text = v => v == null ? '' : v instanceof Date ? v.toISOString() : String(v).trim();
 const key = v => text(v).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const header = v => key(v);
@@ -79,7 +79,11 @@ const nameHeaders=['ITEMDESCRIPTION','PRODUCTNAME','ITEMNAME','PRODUCTDESCRIPTIO
 const findColumn=(row,aliases)=>row.findIndex(v=>aliases.includes(header(v)));
 function readSheets(buffer){
   const book=XLSX.read(buffer,{type:'array',cellDates:true});
-  return book.SheetNames.map(name=>({name,rows:XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,raw:true,defval:null,blankrows:true})}));
+  return book.SheetNames.map(name=>{
+    const sheet=book.Sheets[name],end=sheet['!ref']?XLSX.utils.decode_range(sheet['!ref']).e:null;
+    return {name,rows:XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true,
+      ...(end?{range:{s:{r:0,c:0},e:end}}:{})})};
+  });
 }
 function findHeader(sheets,master){
   for(const sheet of sheets){
@@ -139,7 +143,7 @@ export function parsePartyItems(buffer){
     rows.push({sourceRow:i+1,name,sku:skuCols.map(j=>cell(r,j)).filter(Boolean).join(' | '),
       group:cell(r,group),brand:cell(r,brand),color:cell(r,color),original});
   }
-  return {sheetName:h.sheet.name,headers,rows};
+  return {sheetName:h.sheet.name,headers,rows,hasAlias:headerRow.filter(v=>header(v)==='ALIAS').length===1};
 }
 export function masterVersion(items){
   let h=2166136261;

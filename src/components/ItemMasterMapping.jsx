@@ -27,9 +27,12 @@ export default function ItemMasterMapping(){
   const [busy,setBusy]=useState(false),[progress,setProgress]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [reuse,setReuse]=useState(true),[partyIndex,setPartyIndex]=useState(0),[status,setStatus]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1);
   const [preferences,setPreferences]=useState({finish:'PL',color:'IV'});
+  const [partialExport,setPartialExport]=useState(false);
   const [review,setReview]=useState(null),[sku,setSku]=useState(''),[lookup,setLookup]=useState(''),[remarks,setRemarks]=useState('');
   const index=useMemo(()=>result?buildItemIndex(result.items):null,[result]);
   const party=result?.parties[partyIndex];
+  const pendingAliases=party?.rows.filter(isUnverifiedMapping).length||0;
+  const verifiedAliases=(party?.rows.length||0)-pendingAliases;
   const filtered=useMemo(()=>party?party.rows.filter(r=>(!status||r.status===status)&&(!search||[r.name,r.sku,r.mappedSku].some(v=>String(v||'').toLowerCase().includes(search.toLowerCase())))):[],[party,status,search]);
   const options=useMemo(()=>{
     if(!index||!review)return [];
@@ -37,7 +40,7 @@ export default function ItemMasterMapping(){
     if(!q)return review.candidates.map(c=>index.items[index.bySku.get(c.sku)]).filter(Boolean);
     return index.items.filter(m=>m.sku.toLowerCase().includes(q)||m.name.toLowerCase().includes(q)).slice(0,50);
   },[index,review,lookup]);
-  const reset=()=>{setResult(null);setReview(null);setError('');setNotice('');setPage(1);setStatus('');setSearch('');setPartyIndex(0);};
+  const reset=()=>{setResult(null);setReview(null);setError('');setNotice('');setPage(1);setStatus('');setSearch('');setPartyIndex(0);setPartialExport(false);};
   const map=async()=>{
     if(!master||!uploads.length)return;
     const names=uploads.map(p=>p.name.trim().toUpperCase());
@@ -45,7 +48,7 @@ export default function ItemMasterMapping(){
     setBusy(true);setError('');setNotice('');setResult(null);
     try{
       const data=await runMapping(master,uploads,reuse?readSaved():{},preferences,setProgress);
-      setResult(data);setPartyIndex(0);setPage(1);setStatus('');setSearch('');setReview(null);
+      setResult(data);setPartyIndex(0);setPage(1);setStatus('');setSearch('');setReview(null);setPartialExport(false);
     }catch(e){setError(e.message);}finally{setBusy(false);setProgress('');}
   };
   const openReview=r=>{setReview(r);setSku(r.mappedSku||r.candidates[0]?.sku||'');setLookup('');setRemarks(r.remarks||'');setError('');};
@@ -53,7 +56,7 @@ export default function ItemMasterMapping(){
     try{
       const updated={...approveItem(review,sku,index),remarks};
       setResult(prev=>({...prev,parties:prev.parties.map((p,i)=>i!==partyIndex?p:{...p,rows:p.rows.map(r=>r.sourceRow===review.sourceRow?updated:r)})}));
-      setReview(null);setNotice('Selection verified for this report. Save approvals to reuse them next time.');setError('');
+      setReview(null);setPartialExport(false);setNotice('Selection verified for this report. Save approvals to reuse them next time.');setError('');
     }catch(e){setError(e.message);}
   };
   const saveApproved=()=>{
@@ -67,8 +70,11 @@ export default function ItemMasterMapping(){
   };
   const download=async()=>{
     setError('');
-    try{const {exportItemMapping,downloadItemWorkbook}=await import('../services/itemMappingExport');
-      downloadItemWorkbook(await exportItemMapping(party,index,result.version),party.name);
+    try{const {exportOriginalDs,downloadOriginalDs}=await import('../services/originalDsExport');
+      const file=uploads[partyIndex].file;
+      const bytes=exportOriginalDs(await file.arrayBuffer(),party,index,file.name);
+      downloadOriginalDs(bytes,file.name);
+      setNotice('Original DS format exported. Only verified Alias cells were updated.');
     }catch(e){setError(e.message||'Excel export failed.');}
   };
   return <section className="im-module card">
@@ -90,9 +96,16 @@ export default function ItemMasterMapping(){
       <button className="secondary" disabled={busy} onClick={()=>{try{localStorage.removeItem(STORAGE);setNotice('Saved mappings cleared from this browser.');}catch{setError('Browser storage is unavailable.');}}}>Clear saved mappings</button></div>
     {error&&<p className="im-error" role="alert">{error}</p>}{notice&&<p className="im-notice" role="status">{notice}</p>}
     {result&&party&&<div className="im-results">
-      <div className="im-actions"><label>Party <select value={partyIndex} onChange={e=>{setPartyIndex(Number(e.target.value));setPage(1);setReview(null);setStatus('');setSearch('');}}>{result.parties.map((p,i)=><option key={i} value={i}>{p.name}</option>)}</select></label>
-        <button className="primary" onClick={download}>Download Excel</button>
+      <div className="im-actions"><label>Party <select value={partyIndex} onChange={e=>{setPartyIndex(Number(e.target.value));setPage(1);setReview(null);setStatus('');setSearch('');setPartialExport(false);setError('');}}>{result.parties.map((p,i)=><option key={i} value={i}>{p.name}</option>)}</select></label>
+        <button className="primary" disabled={!party.hasAlias||party.legacyXls||!verifiedAliases||(pendingAliases>0&&!partialExport)} onClick={download}>Download original DS with Alias</button>
         <button className="secondary" onClick={saveApproved}>Save approved mappings</button></div>
+      <div className="im-export-note" role="status">
+        <b>DS / ERP export</b>
+        {!party.hasAlias?<p>No unique Alias column exists in this DS file. Upload the original template containing Alias. No columns will be added or repurposed.</p>:
+          party.legacyXls?<p>Legacy binary XLS cannot be safely edited here. Save a copy as XLSX in Excel, then upload it.</p>:
+          <><p>{fmt(verifiedAliases)} verified aliases will be written into the original file. All other cells, sheets, columns and layout stay unchanged. Existing Alias values on verified rows will be replaced.</p>
+          {pendingAliases>0&&<label><input type="checkbox" checked={partialExport} onChange={e=>setPartialExport(e.target.checked)}/> I understand {fmt(pendingAliases)} unresolved rows retain their original Alias values.</label>}</>}
+      </div>
       <div className="im-stats">{[['Master SKUs',result.items.length],['Party records',party.rows.length],['Mapped',party.rows.filter(r=>!isUnverifiedMapping(r)).length],['Needs review',party.rows.filter(isUnverifiedMapping).length]].map(([label,n])=><div key={label}><small>{label}</small><strong>{fmt(n)}</strong></div>)}</div>
       <div className="im-actions"><input placeholder="Search product or SKU" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>
         <select aria-label="Filter mapping status" value={status} onChange={e=>{setStatus(e.target.value);setPage(1);}}><option value="">All statuses</option>{ITEM_STATUSES.map(s=><option key={s}>{s}</option>)}</select></div>

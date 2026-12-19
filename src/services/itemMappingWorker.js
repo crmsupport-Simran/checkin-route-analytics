@@ -10,7 +10,9 @@ self.onmessage=async ({data})=>{
       self.postMessage({progress:'Mapping '+party.name+'…'});
       const parsed=parsePartyItems(party.buffer);
       const rows=parsed.rows.map(row=>matchItem(row,index,party.name,approved,preferences));
-      results.push({name:party.name,fileName:party.fileName,sheetName:parsed.sheetName,rows});
+      const signature=new Uint8Array(party.buffer,0,Math.min(4,party.buffer.byteLength));
+      const legacyXls=signature[0]===0xd0&&signature[1]===0xcf;
+      results.push({name:party.name,fileName:party.fileName,sheetName:parsed.sheetName,hasAlias:parsed.hasAlias,legacyXls,rows});
     }
     self.postMessage({result:{items,version:masterVersion(items),parties:results}});
   }catch(error){self.postMessage({error:error.message||'Could not read the selected files.'});}
