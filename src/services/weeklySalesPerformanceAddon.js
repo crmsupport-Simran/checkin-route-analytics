@@ -4,8 +4,8 @@ export const WEEKLY_SALES_PERFORMANCE_ROWS = Object.freeze([
   { key: 'ssp', label: 'TOTAL NO. OF SSP (SENIOR SALES PERSON)', plan: 55, actualSource: 'Unique Manager + Territory employees with Joint Working = YES' },
   { key: 'jointDays', label: 'TOTAL DAYS OF JOINT WORKING', plan: 165, actualSource: 'Unique Manager + Territory employee/date pairs represented by qualifying Q.2 Check-Ins' },
   { key: 'retailersVisited', label: 'NO. OF RETAILERS VISITED', plan: 990, actualSource: 'Q.2 · Manager + Territory Joint Working KPI' },
-  { key: 'orders', label: 'NO. OF ORDERS RECEIVED FROM THE RETAILER VISITED', plan: 495, actualSource: 'Unique Visit Order ID · same-day Manager/Territory + Executive/BDO Joint Working counter' },
-  { key: 'orderAmount', label: 'TOTAL ORDER AMOUNT', plan: 9900000, actualSource: 'Basic Order Value once per unique qualifying Manager/Territory + Executive/BDO Visit Order' },
+  { key: 'orders', label: 'NO. OF ORDERS RECEIVED FROM THE RETAILER VISITED', plan: 495, actualSource: 'Unique Visit Order ID · same-day Manager/Territory + Executive/BDO Joint Working counter in either direction' },
+  { key: 'orderAmount', label: 'TOTAL ORDER AMOUNT', plan: 9900000, actualSource: 'Basic Order Value once per unique qualifying Manager/Territory + Executive/BDO Visit Order in either direction' },
   { key: 'averageOrderValue', label: 'AVERAGE ORDER VALUE', plan: 10000, actualSource: 'Calculated · Total Order Amount ÷ No. of Orders Received' },
   { key: 'retainedRetailers', label: 'OLD RETAILER RETAINED', plan: 55, actualSource: 'Manual actual' },
   { key: 'newRetailers', label: 'NEW RETAILER ADDED', plan: 55, actualSource: 'NCOT Report · unique dealer created after same-day Check-In · Joint Working = YES; manual fallback' },
@@ -138,11 +138,14 @@ const allowedSenior = new Set(Q1_Q3_REPORT_DESIGNATION_RULES.managerTsoTsiTsm.ma
 const allowedJointPartner = new Set(Q1_Q3_REPORT_DESIGNATION_RULES.executiveBdo.map(normalize));
 const designationTokens = (value) => normalize(value).split(',').map(normalize).filter(Boolean);
 export function isWeeklyOrderJointWorkingEligible(row) {
-  const senior = designationTokens(row?.designation);
+  const employee = designationTokens(row?.designation);
   const partner = designationTokens(row?.jointWorkingDesignation);
-  return row?.jointWorking === 'YES' && Boolean(row?.seniorName)
-    && senior.length > 0 && senior.every((value) => allowedSenior.has(value))
+  if (row?.jointWorking !== 'YES' || !row?.seniorName || !employee.length) return false;
+  const managerWithExecutive = employee.every((value) => allowedSenior.has(value))
     && partner.some((value) => allowedJointPartner.has(value));
+  const executiveWithManager = employee.every((value) => allowedJointPartner.has(value))
+    && partner.some((value) => allowedSenior.has(value));
+  return managerWithExecutive || executiveWithManager;
 }
 
 export function getWeeklySalesPerformanceBucket(dateKey, selectedMonth) {
@@ -307,7 +310,7 @@ export function buildWeeklySalesActualAudit(prepared, month, addon, managerKpiRe
         orderStatus: order.status,
         dealerId: order.dealerId,
       };
-      const orderMatchRule = `Same-day Manager/Territory + named Executive/BDO Joint Working = YES; counter matched by ${order.matchMethod || 'counter identity'}. Unique Order ID counted once.`;
+      const orderMatchRule = `Same-day Manager/Territory + named Executive/BDO Joint Working = YES in either direction; counter matched by ${order.matchMethod || 'counter identity'}. Unique Order ID counted once.`;
       rows.push(weeklyAuditRow('NO. OF ORDERS RECEIVED FROM THE RETAILER VISITED', week.key, addon.actualByRow.orders[week.key], auditRecord, {
         orderRetailer: 1,
       }, `Unique Visit Order ID from Secondary Order Report; ${orderMatchRule}`));

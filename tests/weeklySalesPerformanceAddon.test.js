@@ -32,6 +32,21 @@ test('Q4/Q5 only count same-counter orders from Manager/Territory + Executive/BD
   assert.deepEqual(addon.matchedSecondaryOrdersByWeek.week1.map(o => o.dealerId), ['M1','T1']);
 });
 
+test('Q4/Q5 accept reverse role pairings and exclude same-level pairings', () => {
+  const roles = ['MANAGER-SALES', 'TERRITORY SALES OFFICER', 'EXECUTIVE-SALES', 'BUSINESS DEVELOPMENT OFFICER'];
+  const pairs = roles.flatMap((employee, i) => roles.map((partner, j) => ({ employee, partner, id: `${i}-${j}`, eligible: (i < 2) !== (j < 2) })));
+  const prepared = prepareQ1Q3ReportRows(pairs.map(({ employee, partner, id }, index) => row('01/10/2026', {
+    sourceIndex: index, typeId: id, designation: employee, jointWorkingDesignation: partner,
+  })));
+  const orders = { records: pairs.map(({ id }) => ({
+    orderId: 'SO-' + id, dateKey: '2026-10-01', dealerId: id, orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 100,
+  })) };
+  const result = calculateWeeklySalesPerformanceAddon(prepared, '2026-10', null, orders);
+  assert.equal(result.actualByRow.orders.week1, 8);
+  assert.equal(result.actualByRow.orderAmount.week1, 800);
+  assert.deepEqual(result.matchedSecondaryOrdersByWeek.week1.map((order) => order.dealerId), pairs.filter((pair) => pair.eligible).map((pair) => pair.id));
+});
+
 test('weekly sales buckets use 1–7, 8–15, 16–23 and 24–month-end, including short months', () => {
   assert.deepEqual(['01','07','08','15','16','23','24','31'].map((day) => getWeeklySalesPerformanceBucket(`2026-10-${day}`, '2026-10')), ['week1','week1','week2','week2','week3','week3','week4','week4']);
   assert.equal(getWeeklySalesPerformanceBucket('2026-02-28', '2026-02'), 'week4');
