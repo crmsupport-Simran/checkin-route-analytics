@@ -23,10 +23,11 @@ function workbookWithBasicOrderValueInColumnV() {
 test('secondary order upload requires Basic Amount, Order Type, and Status and parses weekly order fields', () => {
   assert.throws(() => parseSecondaryOrdersBuffer(workbookBuffer([{ Date: '01/10/2026', 'Total Amount': 500 }])), /Basic Amount/);
   const parsed = parseSecondaryOrdersBuffer(workbookBuffer([
-    { 'Order No': 'SO-1', 'Order Date': '01/10/2026', 'Basic Amount': '₹1,250.50', 'Total Amount': 99999, 'Employee Code': '101', 'Order Type': 'VISIT ORDER', Status: 'APPROVED', 'Dealer ID': 'R-1' },
+    { 'Order No': 'SO-1', 'Order Date': '01/10/2026', 'Basic Amount': '₹1,250.50', 'Total Amount': 99999, 'Employee Code': '101', 'Created By': 'Sales Person', 'Order Type': 'VISIT ORDER', Status: 'APPROVED', 'Dealer ID': 'R-1' },
     { 'Order No': 'SO-2', Date: '09/10/2026', 'Basic Amount': 750, 'Net Amount': 10000, 'Sales User': 'Employee B', 'Order Type': 'PHONE ORDER', Status: 'PENDING', 'Dealer ID': 'R-2' },
   ]));
   assert.equal(parsed.records.length, 2);
+  assert.equal(parsed.records[0].salesUserName, 'Sales Person');
   assert.deepEqual(parsed.records.map((row) => [row.orderId, row.dateKey, row.basicAmount]), [
     ['SO-1', '2026-10-01', 1250.5], ['SO-2', '2026-10-09', 750],
   ]);
@@ -103,9 +104,29 @@ test('converted inquiry orders match their same-day Joint Working counter by dea
   const match = result.matchedSecondaryOrdersByWeek.week1[0];
   assert.equal(result.actualByRow.orders.week1, 1);
   assert.equal(result.actualByRow.orderAmount.week1, 8748);
-  assert.equal(match.matchMethod, 'Dealer contact: mobile');
+  assert.equal(match.matchMethod, 'Inquiry: name + mobile + puncher');
   assert.equal(match.matchedCheckIn.typeId, 'ENQ-11597');
   assert.equal(match.matchedCheckIn.companyName, 'Sri Nandi hardware');
+});
+
+test('inquiry conversion requires normalized name, full mobile, same puncher and date; repeated inquiry IDs count once', () => {
+  const base = { date: '05-12-2026', salesUserName: 'Manager A', empId: '100', designation: 'MANAGER-SALES',
+    jointWorking: 'YES', jointWorkingName: 'Sales Person', jointWorkingDesignation: 'EXECUTIVE-SALES',
+    type: 'ENQUIRY', companyName: 'Sri Nandi Hardware', mobile: '9916061626' };
+  const prepared = prepareQ1Q3ReportRows([
+    { ...base, sourceIndex: 0, typeId: 'ENQ-1' },
+    { ...base, sourceIndex: 1, typeId: 'ENQ-2', companyName: 'SRI NANDI HARDWARE' },
+  ]);
+  const order = { orderId: 'SO-1', dateKey: '2026-12-05', dealerId: 'RET-1', companyName: 'Sri Nandi Hardware',
+    mobile: '+91 9916061626', salesUserName: 'Sales Person', empId: '200', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 1000 };
+  const result = calculateWeeklySalesPerformanceAddon(prepared, '2026-12', null, { records: [
+    order, { ...order }, { ...order, orderId: 'SO-2', mobile: '9000000000' },
+    { ...order, orderId: 'SO-3', salesUserName: 'Other Person' },
+    { ...order, orderId: 'SO-4', dateKey: '2026-12-06' },
+  ] });
+  assert.equal(result.actualByRow.orders.week1, 1);
+  assert.equal(result.actualByRow.orderAmount.week1, 1000);
+  assert.deepEqual(result.inquiryReviewByWeek.week1.map(row => row.orderId), ['SO-2', 'SO-3']);
 });
 
 test('same-day Joint Working counter qualifies when the order is punched by another employee or the check-in sales type differs', () => {

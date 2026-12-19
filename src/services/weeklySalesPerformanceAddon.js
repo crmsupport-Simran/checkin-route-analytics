@@ -43,50 +43,42 @@ const isAcceptedVisitOrder = (record) => normalizeOrderToken(record?.orderType) 
 const contactKey = (value) => String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase().replace(/[^A-Z0-9]/g, '');
 const phoneKey = (value) => { const digits = String(value ?? '').replace(/\D/g, ''); return digits.length >= 10 ? digits.slice(-10) : digits; };
 const dealerCodeKey = (value) => normalizeOrderToken(value);
-function contactMatch(order, checkIn, dealerMasterById) {
-  const orderDealer = dealerMasterById.get(dealerCodeKey(order.dealerId));
-  const checkInDealer = normalize(checkIn.type) === 'DEALER' ? dealerMasterById.get(dealerCodeKey(checkIn.typeId)) : null;
-  const orderName = contactKey(orderDealer?.companyName || order.companyName);
-  const checkInName = contactKey(checkInDealer?.companyName || checkIn.companyName);
-  const orderMobile = phoneKey(orderDealer?.mobile || order.mobile);
-  const checkInMobile = phoneKey(checkInDealer?.mobile || checkIn.mobile);
-  const orderAddress = contactKey(orderDealer?.address || order.address);
-  const checkInAddress = contactKey(checkInDealer?.address || checkIn.address || checkIn.checkInLocation);
+const fullMobileKey = (value) => { const key = phoneKey(value); return key.length === 10 ? key : ''; };
+function inquiryPuncherMatches(order, checkIn) {
+  const orderId = contactKey(order.empId), checkInId = contactKey(checkIn.empId);
+  if (orderId && checkInId && orderId === checkInId) return true;
+  const name = contactKey(order.salesUserName);
+  if (!name) return false;
+  const partners = String(checkIn.seniorLabel || checkIn.seniorName || '').split(',').map(contactKey).filter(Boolean);
+  return partners.includes(name) || ((!orderId || !checkInId) && contactKey(checkIn.salesUserName) === name);
+}
+function inquiryContact(order, checkIn, dealerMasterById) {
+  const dealer = dealerMasterById.get(dealerCodeKey(order.dealerId));
+  const orderName = contactKey(order.companyName || dealer?.companyName);
+  const checkInName = contactKey(checkIn.companyName);
+  const orderMobile = fullMobileKey(order.mobile || dealer?.mobile);
+  const checkInMobile = fullMobileKey(checkIn.mobile);
   const nameMatch = Boolean(orderName && checkInName && orderName === checkInName);
-  const phoneMatch = Boolean(orderMobile && checkInMobile && orderMobile === checkInMobile);
-  const addressMatch = Boolean(orderAddress && checkInAddress && orderAddress.length >= 12
-    && (orderAddress === checkInAddress || orderAddress.includes(checkInAddress) || checkInAddress.includes(orderAddress)));
-  const pincodeMatch = Boolean(contactKey(orderDealer?.pincode || order.pincode)
-    && contactKey(checkInDealer?.pincode || checkIn.pincode)
-    && contactKey(orderDealer?.pincode || order.pincode) === contactKey(checkInDealer?.pincode || checkIn.pincode));
-  const locationMatch = Boolean(contactKey(orderDealer?.city || order.city)
-    && contactKey(checkInDealer?.city || checkIn.city)
-    && contactKey(orderDealer?.city || order.city) === contactKey(checkInDealer?.city || checkIn.city));
-  const regionMatch = Boolean((contactKey(orderDealer?.district || order.district)
-    && contactKey(checkInDealer?.district || checkIn.district)
-    && contactKey(orderDealer?.district || order.district) === contactKey(checkInDealer?.district || checkIn.district))
-    || (contactKey(orderDealer?.state || order.state)
-      && contactKey(checkInDealer?.state || checkIn.stateName)
-      && contactKey(orderDealer?.state || order.state) === contactKey(checkInDealer?.state || checkIn.stateName)));
-  const hasConflictingPhones = orderMobile && checkInMobile && !phoneMatch;
-  const matched = hasConflictingPhones ? nameMatch && addressMatch
-    : phoneMatch || nameMatch || (addressMatch && (pincodeMatch || locationMatch || regionMatch));
-  if (!matched) return null;
-  return { score: (phoneMatch ? 100 : 0) + (nameMatch ? 50 : 0) + (addressMatch ? 20 : 0) + (pincodeMatch ? 5 : 0) + (locationMatch ? 2 : 0), method: phoneMatch ? 'Dealer contact: mobile' : nameMatch ? 'Dealer contact: name' : 'Dealer contact: address and location' };
+  const mobileMatch = Boolean(orderMobile && checkInMobile && orderMobile === checkInMobile);
+  return { nameMatch, mobileMatch, puncherMatch: inquiryPuncherMatches(order, checkIn) };
 }
 function matchOrderToCheckIn(order, candidates, dealerMasterById) {
   const exact = candidates.filter((checkIn) => normalize(checkIn.type) === 'DEALER'
     && dealerCodeKey(checkIn.typeId) && dealerCodeKey(checkIn.typeId) === dealerCodeKey(order.dealerId));
   if (exact.length) return { checkIn: exact[0], method: 'Dealer ID / Type ID' };
-  // Contact matching is reserved for inquiries converted into dealers.
-  // Different existing dealer IDs must never be joined by a similar name.
-  const scored = candidates.filter((checkIn) => ['ENQUIRY', 'INQUIRY'].includes(normalize(checkIn.type)))
-    .map((checkIn) => ({ checkIn, match: contactMatch(order, checkIn, dealerMasterById) })).filter(({ match }) => match);
-  if (!scored.length) return null;
-  const bestScore = Math.max(...scored.map(({ match }) => match.score));
-  const best = scored.filter(({ match }) => match.score === bestScore);
-  const uniqueCounters = new Set(best.map(({ checkIn }) => dealerCodeKey(checkIn.typeId) || `${contactKey(checkIn.companyName)}|${phoneKey(checkIn.mobile)}`));
-  return uniqueCounters.size === 1 ? { checkIn: best[0].checkIn, method: best[0].match.method } : null;
+  const inquiries = candidates.filter((checkIn) => ['ENQUIRY', 'INQUIRY'].includes(normalize(checkIn.type)))
+    .map((checkIn) => ({ checkIn, ...inquiryContact(order, checkIn, dealerMasterById) }));
+  const matches = inquiries.filter((entry) => entry.nameMatch && entry.mobileMatch && entry.puncherMatch);
+  if (matches.length) {
+    // Multiple inquiry IDs can refer to the same counter. The normalized name and mobile identify it.
+    const checkIn = matches.map((entry) => entry.checkIn).sort((a, b) => (a.sourceRow ?? 0) - (b.sourceRow ?? 0))[0];
+    return { checkIn, method: 'Inquiry: name + mobile + puncher' };
+  }
+  const related = inquiries.filter((entry) => entry.nameMatch || entry.mobileMatch);
+  if (!related.length) return null;
+  const reason = related.some((entry) => entry.nameMatch && entry.mobileMatch)
+    ? 'Puncher identity missing or different' : 'Counter name and mobile must both match';
+  return { reviewReason: reason, checkInSourceRows: related.map((entry) => entry.checkIn.sourceRow) };
 }
 
 /** Reconcile distinct counters and orders without discarding separate orders. */
@@ -430,6 +422,8 @@ export function calculateWeeklySalesPerformanceAddon(prepared, month, q1Q3Result
   const basicAmountByWeek = Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, 0]));
   const missingOrderAmountsByWeek = newWeekSets();
   const matchedSecondaryOrdersByWeek = Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, []]));
+  const inquiryReviewByWeek = Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, []]));
+  const reviewedOrderIds = new Set();
   const q2SourceRowsByBucket = managerKpiResult?.details?.q2SourceRowsByBucket || {};
   for (const week of WEEKLY_SALES_PERFORMANCE_WEEKS) {
     const seenPairs = new Set();
@@ -467,7 +461,15 @@ export function calculateWeeklySalesPerformanceAddon(prepared, month, q1Q3Result
     // The business match is the same calendar date and the same counter, not the order creator.
     const candidates = eligibleCheckInsByDate.get(order.dateKey) || [];
     const match = matchOrderToCheckIn(order, candidates, dealerMasterById);
-    if (!match) continue;
+    if (match?.reviewReason && !reviewedOrderIds.has(normalize(order.orderId))) {
+      reviewedOrderIds.add(normalize(order.orderId));
+      inquiryReviewByWeek[bucket].push({
+        orderId: order.orderId, date: order.dateKey, orderSourceRow: order.sourceRow,
+        basicAmount: order.basicAmount, checkInSourceRows: match.checkInSourceRows,
+        reason: match.reviewReason,
+      });
+    }
+    if (!match?.checkIn) continue;
     seenOrderIds.add(normalize(order.orderId));
     ordersByWeek[bucket].add(normalize(order.orderId));
     if (order.basicAmount === null || order.basicAmount === undefined || !Number.isFinite(Number(order.basicAmount))) missingOrderAmountsByWeek[bucket].add(normalize(order.orderId));
@@ -489,7 +491,10 @@ export function calculateWeeklySalesPerformanceAddon(prepared, month, q1Q3Result
     retainedRetailers: Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, null])),
     newRetailers: newRetailers.weeks,
   };
-  return { month, weeks: WEEKLY_SALES_PERFORMANCE_WEEKS, rows: WEEKLY_SALES_PERFORMANCE_ROWS, actualByRow, q2SourceRowsByBucket, matchedSecondaryOrdersByWeek, ncotActualsLoaded: newRetailers.loaded, newRetailerAuditRowsByWeek: newRetailers.audit,
+  for (const key of Object.keys(inquiryReviewByWeek)) {
+    inquiryReviewByWeek[key] = inquiryReviewByWeek[key].filter((row) => !seenOrderIds.has(normalize(row.orderId)));
+  }
+  return { month, weeks: WEEKLY_SALES_PERFORMANCE_WEEKS, rows: WEEKLY_SALES_PERFORMANCE_ROWS, actualByRow, q2SourceRowsByBucket, matchedSecondaryOrdersByWeek, inquiryReviewByWeek, ncotActualsLoaded: newRetailers.loaded, newRetailerAuditRowsByWeek: newRetailers.audit,
     statuses: {
       orders: Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, hasSecondaryOrderReport ? 'No qualifying matched Visit Orders' : 'UPLOAD SECONDARY ORDER REPORT'])),
       orderAmount: Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, !hasSecondaryOrderReport ? 'UPLOAD SECONDARY ORDER REPORT' : missingOrderAmountsByWeek[key].size ? 'MISSING BASIC ORDER VALUE' : 'No qualifying matched Visit Orders'])),

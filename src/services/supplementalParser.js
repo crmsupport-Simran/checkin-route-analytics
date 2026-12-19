@@ -67,7 +67,7 @@ export function parseSecondaryOrdersBuffer(fileBuffer) {
       orderId: text(firstNonblank('Order No', 'Order Number', 'Order ID', 'Sales Order No', 'Sales Order Number', 'SO Number', 'Invoice No', 'Invoice Number')),
       dateKey: dateKey(date),
       dateLabel: date ? dateText(date) : text(rawDate),
-      salesUserName: text(firstNonblank('Sales User Name', 'Sales User', 'Employee Name', 'Employee', 'Sales Person', 'Salesperson')),
+      salesUserName: text(firstNonblank('Sales User Name', 'Sales User', 'Employee Name', 'Employee', 'Sales Person', 'Salesperson', 'Created By')),
       empId: text(firstNonblank('Emp ID', 'Employee ID', 'Employee Code', 'Sales User ID', 'User Code')),
       orderType: text(firstNonblank('Order Type')),
       status: text(firstNonblank('Status', 'Order Status')),
