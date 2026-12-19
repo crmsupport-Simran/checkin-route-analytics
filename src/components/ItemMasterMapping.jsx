@@ -1,5 +1,5 @@
 import React,{useMemo,useState} from 'react';
-import {buildItemIndex,approveItem,approvalEntry,validateItemSelection,ITEM_STATUSES} from '../services/itemMapping';
+import {buildItemIndex,approveItem,approvalEntry,validateItemSelection,ITEM_STATUSES,isUnverifiedMapping} from '../services/itemMapping';
 import '../item-mapping.css';
 
 const STORAGE='checkin-item-mapping-approved-v1';
@@ -7,7 +7,7 @@ const readSaved=()=>{try{return JSON.parse(localStorage.getItem(STORAGE)||'{}')|
 const defaultName=name=>name.replace(/\.(xlsx?|csv)$/i,'').replace(/\bunmapped\b/gi,'').replace(/\s+/g,' ').trim()||'Party';
 const fmt=n=>Number(n||0).toLocaleString('en-IN');
 
-function runMapping(master,parties,approved,onProgress){
+function runMapping(master,parties,approved,preferences,onProgress){
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('../services/itemMappingWorker.js',import.meta.url),{type:'module'});
     worker.onerror=()=>{worker.terminate();reject(Error('Could not process the workbooks. Check their format and try again.'));};
@@ -17,7 +17,7 @@ function runMapping(master,parties,approved,onProgress){
       else onProgress(data.progress);
     };
     Promise.all([master.arrayBuffer(),...parties.map(p=>p.file.arrayBuffer())]).then(([masterBuffer,...buffers])=>{
-      worker.postMessage({master:masterBuffer,parties:parties.map((p,i)=>({name:p.name.trim(),fileName:p.file.name,buffer:buffers[i]})),approved},[masterBuffer,...buffers]);
+      worker.postMessage({master:masterBuffer,parties:parties.map((p,i)=>({name:p.name.trim(),fileName:p.file.name,buffer:buffers[i]})),approved,preferences},[masterBuffer,...buffers]);
     }).catch(error=>{worker.terminate();reject(error);});
   });
 }
@@ -26,6 +26,7 @@ export default function ItemMasterMapping(){
   const [master,setMaster]=useState(null),[uploads,setUploads]=useState([]),[result,setResult]=useState(null);
   const [busy,setBusy]=useState(false),[progress,setProgress]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [reuse,setReuse]=useState(true),[partyIndex,setPartyIndex]=useState(0),[status,setStatus]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1);
+  const [preferences,setPreferences]=useState({finish:'PL',color:'IV'});
   const [review,setReview]=useState(null),[sku,setSku]=useState(''),[lookup,setLookup]=useState(''),[remarks,setRemarks]=useState('');
   const index=useMemo(()=>result?buildItemIndex(result.items):null,[result]);
   const party=result?.parties[partyIndex];
@@ -43,7 +44,7 @@ export default function ItemMasterMapping(){
     if(names.some(n=>!n)||new Set(names).size!==names.length){setError('Give each party a unique, nonblank name.');return;}
     setBusy(true);setError('');setNotice('');setResult(null);
     try{
-      const data=await runMapping(master,uploads,reuse?readSaved():{},setProgress);
+      const data=await runMapping(master,uploads,reuse?readSaved():{},preferences,setProgress);
       setResult(data);setPartyIndex(0);setPage(1);setStatus('');setSearch('');setReview(null);
     }catch(e){setError(e.message);}finally{setBusy(false);setProgress('');}
   };
@@ -79,6 +80,11 @@ export default function ItemMasterMapping(){
         <input type="file" accept=".xlsx,.xls,.csv" multiple disabled={busy} onChange={e=>{setUploads([...e.target.files].map(file=>({file,name:defaultName(file.name)})));reset();e.target.value='';}}/></label>
     </div>
     {uploads.length>0&&<div className="im-party-list">{uploads.map((p,i)=><label key={i}><span>{p.file.name}</span><input aria-label={'Party name for '+p.file.name} value={p.name} disabled={busy} onChange={e=>{setUploads(prev=>prev.map((x,j)=>j===i?{...x,name:e.target.value}:x));reset();}}/></label>)}</div>}
+    <div className="im-actions im-preferences">
+      <label>Preferred finish <select value={preferences.finish} disabled={busy} onChange={e=>{setPreferences(p=>({...p,finish:e.target.value}));reset();}}><option value="">No default</option>{['PL','EL','SP'].map(v=><option key={v}>{v}</option>)}</select></label>
+      <label>Preferred colour <select value={preferences.color} disabled={busy} onChange={e=>{setPreferences(p=>({...p,color:e.target.value}));reset();}}><option value="">No default</option>{['IV','WH','BLK','BLU','GRY','PK','GRN'].map(v=><option key={v}>{v}</option>)}</select></label>
+      <small>Used only when the source omits a variant. Assumed SKUs require review.</small>
+    </div>
     <div className="im-actions"><label><input type="checkbox" checked={reuse} disabled={busy} onChange={e=>setReuse(e.target.checked)}/> Reuse saved party approvals</label>
       <button className="primary" disabled={!master||!uploads.length||busy} onClick={map}>{busy?progress||'Mapping…':'Map products'}</button>
       <button className="secondary" disabled={busy} onClick={()=>{try{localStorage.removeItem(STORAGE);setNotice('Saved mappings cleared from this browser.');}catch{setError('Browser storage is unavailable.');}}}>Clear saved mappings</button></div>
@@ -87,11 +93,11 @@ export default function ItemMasterMapping(){
       <div className="im-actions"><label>Party <select value={partyIndex} onChange={e=>{setPartyIndex(Number(e.target.value));setPage(1);setReview(null);setStatus('');setSearch('');}}>{result.parties.map((p,i)=><option key={i} value={i}>{p.name}</option>)}</select></label>
         <button className="primary" onClick={download}>Download Excel</button>
         <button className="secondary" onClick={saveApproved}>Save approved mappings</button></div>
-      <div className="im-stats">{[['Master SKUs',result.items.length],['Party records',party.rows.length],['Mapped',party.rows.filter(r=>r.mappedSku&&r.status!=='CODE MATCH - REVIEW REQUIRED').length],['Needs review',party.rows.filter(r=>!r.mappedSku||r.status==='CODE MATCH - REVIEW REQUIRED').length]].map(([label,n])=><div key={label}><small>{label}</small><strong>{fmt(n)}</strong></div>)}</div>
+      <div className="im-stats">{[['Master SKUs',result.items.length],['Party records',party.rows.length],['Mapped',party.rows.filter(r=>!isUnverifiedMapping(r)).length],['Needs review',party.rows.filter(isUnverifiedMapping).length]].map(([label,n])=><div key={label}><small>{label}</small><strong>{fmt(n)}</strong></div>)}</div>
       <div className="im-actions"><input placeholder="Search product or SKU" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>
         <select aria-label="Filter mapping status" value={status} onChange={e=>{setStatus(e.target.value);setPage(1);}}><option value="">All statuses</option>{ITEM_STATUSES.map(s=><option key={s}>{s}</option>)}</select></div>
       <div className="im-table"><table><thead><tr><th>Source row</th><th>Customer product</th><th>Master SKU</th><th>Official product</th><th>Status</th><th>Score</th><th>Review</th></tr></thead>
-        <tbody>{filtered.slice((page-1)*50,page*50).map(r=><tr key={r.sourceRow}><td>{r.sourceRow}</td><td>{r.name}</td><td>{r.mappedSku||'—'}</td><td>{r.mappedSku?index.items[index.bySku.get(r.mappedSku)]?.name:'—'}</td><td><span title={r.reason} className={'im-status '+(r.mappedSku&&r.status!=='CODE MATCH - REVIEW REQUIRED'?'mapped':'')}>{r.status}</span>{r.status==='CODE MATCH - REVIEW REQUIRED'&&<small> {r.reason}</small>}</td><td>{r.score}</td><td><button className="secondary" onClick={()=>openReview(r)}>Review</button></td></tr>)}</tbody></table></div>
+        <tbody>{filtered.slice((page-1)*50,page*50).map(r=><tr key={r.sourceRow}><td>{r.sourceRow}</td><td>{r.name}</td><td>{r.status==='SUGGESTED SKU - REVIEW REQUIRED'&&<small>Suggested SKU</small>}{r.mappedSku||((r.suggestedSkus||[]).length?<><small>Suggested candidates</small>{r.suggestedSkus.slice(0,3).join(' · ')}{r.suggestedSkus.length>3&&` · +${r.suggestedSkus.length-3} more`}</>:'No master candidate')}</td><td>{r.mappedSku?index.items[index.bySku.get(r.mappedSku)]?.name:'See Review for candidates'}</td><td><span title={r.reason} className={'im-status '+(!isUnverifiedMapping(r)?'mapped':'')}>{r.status}</span>{r.reason&&<small> {r.reason}</small>}</td><td>{r.score}</td><td><button className="secondary" onClick={()=>openReview(r)}>Review</button></td></tr>)}</tbody></table></div>
       <div className="im-actions im-pages"><span>{fmt(filtered.length)} rows · Page {page} of {Math.max(1,Math.ceil(filtered.length/50))}</span>
         <button className="secondary" disabled={page===1} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary" disabled={page*50>=filtered.length} onClick={()=>setPage(p=>p+1)}>Next</button></div>
       {review&&<section className="im-review" aria-label="Verify product mapping"><h3>Verify source row {review.sourceRow}</h3><p>{review.name}</p><p>{review.reason||review.method}</p>

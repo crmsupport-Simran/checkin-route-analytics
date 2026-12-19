@@ -1,4 +1,4 @@
-import {mappingIdentity} from './itemMapping.js';
+import {mappingIdentity,isUnverifiedMapping} from './itemMapping.js';
 
 export async function exportItemMapping(party,index,version){
   const XLSX=(await import('xlsx-js-style')).default;
@@ -12,16 +12,17 @@ export async function exportItemMapping(party,index,version){
       'Official Brand':m?.brand||'','Official Colour':m?.color||'','Official Segment':m?.segment||'',
       'Official Group':m?.group||'','Confidence Score':r.score,'Mapping Method':r.method,
       'Mapping Status':r.status,'Mismatch Reason':r.reason,'Verification Remarks':r.remarks||'',
+      'Suggested Item Master SKUs':isUnverifiedMapping(r)?(r.suggestedSkus||[]).join(' | '):'',
       'Item Master Version':version,'Source File':party.fileName,'Source Sheet':party.sheetName,'Source Row':r.sourceRow,
       ...Object.fromEntries(Object.entries(r.original).map(([k,v])=>['Source: '+k,v])),
     };
   });
-  const candidates=party.rows.filter(r=>!r.mappedSku||r.status==='CODE MATCH - REVIEW REQUIRED').flatMap(r=>r.candidates.map((c,i)=>({
+  const candidates=party.rows.filter(isUnverifiedMapping).flatMap(r=>r.candidates.map((c,i)=>({
     'Party Name':party.name,'Source Row':r.sourceRow,'Customer Product':r.name,'Rank':i+1,
     'Candidate SKU':c.sku,'Candidate Product':c.name,'Candidate Group':c.group,
     'Confidence Score':c.score,'Differences':c.differences.join('; '),'Status':r.status,
   })));
-  const dictionary=party.rows.filter(r=>r.mappedSku&&r.status!=='CODE MATCH - REVIEW REQUIRED').map(r=>{
+  const dictionary=party.rows.filter(r=>!isUnverifiedMapping(r)).map(r=>{
     const m=lookup(r.mappedSku);
     return {'Party Name':party.name,'Original Customer SKU':r.sku,'Original Customer Product Name':r.name,
       'Mapped Item Master SKU':m.sku,'Official Product Name':m.name,'Mapping Method':r.method,
@@ -29,8 +30,8 @@ export async function exportItemMapping(party,index,version){
   });
   const counts=Object.fromEntries([...new Set(party.rows.map(r=>r.status))].map(s=>[s,party.rows.filter(r=>r.status===s).length]));
   const summary=[['Party',party.name],['Source file',party.fileName],['Master version',version],['Total records',party.rows.length],
-    ['Mapped records',party.rows.filter(r=>r.mappedSku&&r.status!=='CODE MATCH - REVIEW REQUIRED').length],['Mapped percentage',party.rows.length?party.rows.filter(r=>r.mappedSku&&r.status!=='CODE MATCH - REVIEW REQUIRED').length/party.rows.length:0],
-    ...Object.entries(counts),['Review','Code matches marked for review have a conflicting description and are excluded from the mapping dictionary. Blank mapped SKUs also require review.']];
+    ['Mapped records',party.rows.filter(r=>!isUnverifiedMapping(r)).length],['Mapped percentage',party.rows.length?party.rows.filter(r=>!isUnverifiedMapping(r)).length/party.rows.length:0],
+    ...Object.entries(counts),['Review','Suggested or conflicting SKUs require review and are excluded from the mapping dictionary. Blank mapped SKUs also require review.']];
   const wb=XLSX.utils.book_new();
   function add(name,records,headers){
     const ws=Array.isArray(records[0])?XLSX.utils.aoa_to_sheet(records,{cellDates:true}):

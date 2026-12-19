@@ -46,6 +46,32 @@ test('surfaces a unique CRM code with a conflicting description for review',asyn
   assert.equal(XLSX.utils.sheet_to_json(wb.Sheets['Mapped Report'])[0]['Mapped Item Master SKU'],'OYS-2554/CPF');
   assert.equal(XLSX.utils.sheet_to_json(wb.Sheets['Mapping Dictionary'])[0].Status,'No mapped records');
 });
+
+test('uses explicit variants first and labels assumed PL and IV as suggestions',async()=>{
+  const make=(sku,name,crm)=>({sku,name,crm,group:'ALL PTMT',brand:'',color:'',segment:''});
+  const idx=buildItemIndex([
+    make('RS-108/EL/IV','ROYAL TWO WAY ANGLE COCK','RS-108'),
+    make('RS-108/PL/IV','ROYAL TWO WAY ANGLE COCK','RS-108'),
+    make('RS-108/PL/IV/GLD','ROYAL TWO WAY ANGLE COCK','RS-108'),
+    make('ARP-1535/PL/WH/GRY','ARP ANGLE COCK','ARP-1535'),
+    make('ARP-1535/EL/WH/GRY','ARP ANGLE COCK','ARP-1535'),
+    make('PRP-3507/CPF/BLK','PRP 2 WAY ANGLE COCK BLK','PRP-3507'),
+    make('PRP-3507/CPF/GLD','PRP 2 WAY ANGLE COCK GLD','PRP-3507'),
+  ]);
+  const row=name=>({name,sku:'',group:'',brand:'',color:'',sourceRow:1,original:{}});
+  const prefs={finish:'PL',color:'IV'};
+  const rs=matchItem(row('2 IN 1 ANGLE COCK RS-108'),idx,'A',{},prefs);
+  assert.equal(rs.mappedSku,'RS-108/PL/IV');assert.equal(rs.status,'SUGGESTED SKU - REVIEW REQUIRED');
+  const arp=matchItem(row('ANGLE COCK ARP-1535 WH/GREY'),idx,'A',{},prefs);
+  assert.equal(arp.mappedSku,'ARP-1535/PL/WH/GRY');assert.equal(arp.status,'SUGGESTED SKU - REVIEW REQUIRED');
+  const prp=matchItem(row('2 WAY ANGLE COCK PRP-3507 (BLK)'),idx,'A',{},prefs);
+  assert.equal(prp.mappedSku,'PRP-3507/CPF/BLK');assert.equal(prp.status,'HIGH CONFIDENCE MATCH');
+  const ambiguous=matchItem(row('ANGLE COCK ARP-1535 WH/GREY'),idx,'A');
+  assert.equal(ambiguous.status,'MULTIPLE POSSIBLE MATCHES');assert.equal(ambiguous.suggestedSkus.length,2);
+  const bytes=await exportItemMapping({name:'A',fileName:'a.xlsx',sheetName:'Sheet1',rows:[rs]},idx,'v1');
+  const wb=XLSX.read(bytes,{type:'array'});
+  assert.equal(XLSX.utils.sheet_to_json(wb.Sheets['Mapping Dictionary'])[0].Status,'No mapped records');
+});
 test('preserves original party columns and exports valid mapping workbook',async()=>{
   const idx=buildItemIndex(master());
   const parsed=parsePartyItems(buffer([['Item Name','Alias','Quantity','Value'],['ANGLE COCK 15MM','XYZ-456/CPF',5,125.5]]));

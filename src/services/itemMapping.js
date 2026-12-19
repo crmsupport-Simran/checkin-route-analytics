@@ -1,11 +1,37 @@
 import * as XLSX from 'xlsx';
 
-export const ITEM_STATUSES = ['VERIFIED EXACT MATCH','HIGH CONFIDENCE MATCH','MANUALLY VERIFIED','CODE MATCH - REVIEW REQUIRED','MANUAL REVIEW REQUIRED','ATTRIBUTE CONFLICT','MULTIPLE POSSIBLE MATCHES','UNMAPPED'];
+export const ITEM_STATUSES = ['VERIFIED EXACT MATCH','HIGH CONFIDENCE MATCH','MANUALLY VERIFIED','CODE MATCH - REVIEW REQUIRED','SUGGESTED SKU - REVIEW REQUIRED','MANUAL REVIEW REQUIRED','ATTRIBUTE CONFLICT','MULTIPLE POSSIBLE MATCHES','UNMAPPED'];
+export const isUnverifiedMapping = row => !row.mappedSku || ['CODE MATCH - REVIEW REQUIRED','SUGGESTED SKU - REVIEW REQUIRED'].includes(row.status);
 const text = v => v == null ? '' : v instanceof Date ? v.toISOString() : String(v).trim();
 const key = v => text(v).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const header = v => key(v);
 const codePattern = /\b[A-Z]{2,8}\s*[-/]?\s*\d{2,6}(?:\/[A-Z0-9]{1,12})*\b/gi;
 const codesIn = v => [...text(v).toUpperCase().matchAll(codePattern)].map(m=>m[0].trim());
+const modelPattern = /\b([A-Z]{2,8})[\s-]*(\d{2,6})\b/gi;
+const variantAliases = {
+  PL:'PL',EL:'EL',SP:'SP',WH:'WH',WHT:'WH',WHITE:'WH',IV:'IV',IVORY:'IV',
+  BLK:'BLK',BLACK:'BLK',BLU:'BLU',BLUE:'BLU',GRY:'GRY',GREY:'GRY',GRAY:'GRY',
+  PK:'PK',PNK:'PK',PINK:'PK',GRN:'GRN',GREEN:'GRN',GLD:'GLD',GOLD:'GLD',
+  RG:'RG',GRNGRY:'GRNGRY',MGT:'MGT'
+};
+const finishes=new Set(['PL','EL','SP']);
+const coloursOf = variants => [...variants].filter(v=>!finishes.has(v));
+const sameColours = (variants,colours) => {
+  const actual=coloursOf(variants);
+  return actual.length===colours.length&&colours.every(c=>actual.includes(c));
+};
+function modelCodes(value) {
+  return [...text(value).toUpperCase().matchAll(modelPattern)].map(m=>({
+    base:key(m[1]+m[2]), tail:text(value).toUpperCase().slice(m.index+m[0].length)
+  }));
+}
+function variantTokens(tail) {
+  return new Set((tail.match(/[A-Z]+/g)||[]).map(t=>variantAliases[t]).filter(Boolean));
+}
+function masterVariants(sku) {
+  const m=modelCodes(sku)[0];
+  return m?variantTokens(m.tail):new Set();
+}
 const colors = {WHITE:'WHITE',WHT:'WHITE',WH:'WHITE',BLUE:'BLUE',BLU:'BLUE',BLACK:'BLACK',BLK:'BLACK',GREY:'GREY',GRAY:'GREY',GRY:'GREY',RED:'RED',GOLD:'GOLD',COPPER:'COPPER',CHROME:'CHROME',SILVER:'SILVER',IVORY:'IVORY',PINK:'PINK',GREEN:'GREEN',BEIGE:'BEIGE',BROWN:'BROWN',BRONZE:'BRONZE'};
 const types = [
   ['ANGLE COCK',/\b(?:ANGLE\s*COCK|A\/COCK)\b/],['BIB COCK',/\b(?:BIB\s*COCK|B\/COCK|BIBCOCK)\b/],
@@ -144,6 +170,9 @@ function segmentOf(value){
 }
 function candidateDiff(row,m){
   const d=differences(itemAttrs(row),m.attrs);
+  const model=modelCodes(m.sku)[0], variants=masterVariants(m.sku);
+  const source=[...modelCodes(row.name),...modelCodes(row.sku)].filter(x=>x.base===model?.base);
+  if(source.some(x=>[...variantTokens(x.tail)].some(h=>!variants.has(h))))d.push('Code variant differs');
   if(row.brand&&m.brand&&key(row.brand)!==key(m.brand))d.push('Brand differs');
   const a=segmentOf(row.group),b=segmentOf(m.group||m.segment);
   if(a&&b&&a!==b)d.push('Segment differs');
@@ -156,8 +185,10 @@ export function validateItemSelection(row,sku,index){
   return {valid:!diff.length,reason:diff.join('; '),item};
 }
 export const mappingIdentity=(party,row)=>JSON.stringify([key(party),key(row.sku),key(row.name),key(row.group),key(row.brand),key(row.color)]);
-export function matchItem(row,index,party='',approved={}){
-  const supplied=[...row.sku.split(' | ').filter(Boolean),...codesIn(row.name)];
+export function matchItem(row,index,party='',approved={},preferences={}){
+  const sourceModels=[...modelCodes(row.name),...modelCodes(row.sku)];
+  const supplied=[...row.sku.split(' | ').filter(Boolean),...codesIn(row.name),
+    ...sourceModels.map(m=>m.base)];
   const exact=new Set(),base=new Set();
   for(const code of supplied){
     for(const i of index.byNorm.get(key(code))||[])exact.add(i);
@@ -165,6 +196,19 @@ export function matchItem(row,index,party='',approved={}){
   }
   const nameMatches=index.byName.get(key(row.name))||[];
   let pool=exact.size?[...exact]:base.size?[...base]:nameMatches;
+  const knownModels=sourceModels.filter(m=>index.byBase.has(m.base));
+  const modelKeys=new Set(knownModels.map(m=>m.base));
+  const hints=new Set(knownModels.flatMap(m=>[...variantTokens(m.tail)]));
+  let variantPool=[];
+  if(!exact.size&&base.size&&modelKeys.size===1){
+    variantPool=[...base].filter(i=>[...hints].every(h=>masterVariants(index.items[i].sku).has(h)));
+    const requestedColours=coloursOf(hints);
+    if(requestedColours.length){
+      const same=variantPool.filter(i=>sameColours(masterVariants(index.items[i].sku),requestedColours));
+      if(same.length)variantPool=same;
+    }
+    if(variantPool.length)pool=variantPool;
+  }
   if(!pool.length){
     const t=[...tokens(row.name)].filter(w=>index.inverted.has(w)).sort((a,b)=>index.inverted.get(a).length-index.inverted.get(b).length).slice(0,5);
     const counts=new Map();for(const w of t)for(const i of index.inverted.get(w)){counts.set(i,(counts.get(i)||0)+1);}
@@ -177,8 +221,9 @@ export function matchItem(row,index,party='',approved={}){
     if(diff.length)score=Math.min(score,59);
     return {sku:m.sku,name:m.name,group:m.group,score,differences:diff,sim};
   }).sort((a,b)=>b.score-a.score||a.sku.localeCompare(b.sku));
-  const candidates=ranked.slice(0,5), best=ranked[0], usable=ranked.filter(c=>!c.differences.length);
-  const result=(status,method,reason='',sku='',score=best?.score||0)=>({...row,party,status,method,reason,mappedSku:sku,score,candidates});
+  const candidates=ranked.slice(0,base.size?30:5), best=ranked[0], usable=ranked.filter(c=>!c.differences.length);
+  const suggestedSkus=candidates.map(c=>c.sku);
+  const result=(status,method,reason='',sku='',score=best?.score||0)=>({...row,party,status,method,reason,mappedSku:sku,score,candidates,suggestedSkus});
   const prior=approved[mappingIdentity(party,row)];
   if(prior){
     const checked=validateItemSelection(row,prior.sku,index);
@@ -196,6 +241,37 @@ export function matchItem(row,index,party='',approved={}){
   if(exact.size===1&&best&&!best.differences.length){
     const m=index.items[[...exact][0]],literal=supplied.some(c=>text(c).toUpperCase()===m.sku.toUpperCase());
     return result(literal?'VERIFIED EXACT MATCH':'HIGH CONFIDENCE MATCH',literal?'Exact SKU':'Normalised SKU','',m.sku,best.score);
+  }
+  if(!exact.size&&base.size>1&&modelKeys.size===1&&variantPool.length===1&&best){
+    const m=index.items[variantPool[0]];
+    if(best.differences.length)
+      return result('CODE MATCH - REVIEW REQUIRED','Unique code and variant',best.differences.join('; ')+'. Confirm the master description.',m.sku,best.score);
+    return result('HIGH CONFIDENCE MATCH','Unique code and variant','',m.sku,best.score);
+  }
+  if(!exact.size&&base.size>1&&modelKeys.size===1&&variantPool.length>1){
+    let preferred=variantPool;
+    const finishHints=[...hints].some(h=>finishes.has(h));
+    const colourHints=coloursOf(hints).length>0;
+    const applied=[];
+    for(const [hint,alreadySpecified] of [[preferences.finish,finishHints],[preferences.color,colourHints]]){
+      if(!hint||alreadySpecified)continue;
+      let narrowed=preferred.filter(i=>masterVariants(index.items[i].sku).has(hint));
+      if(!finishes.has(hint)){
+        const plain=narrowed.filter(i=>sameColours(masterVariants(index.items[i].sku),[hint]));
+        if(plain.length)narrowed=plain;
+      }
+      if(narrowed.length&&narrowed.length<preferred.length){preferred=narrowed;applied.push(hint);}
+    }
+    if(preferred.length===1&&applied.length){
+      const m=index.items[preferred[0]],diff=candidateDiff(row,m);
+      return result('SUGGESTED SKU - REVIEW REQUIRED','Preferred variant',
+        'Assumed '+applied.join(' / ')+'. Confirm finish and colour.'+(diff.length?' '+diff.join('; ')+'.':''),
+        m.sku,75);
+    }
+  }
+  if(!exact.size&&base.size>1&&modelKeys.size===1){
+    return result('MULTIPLE POSSIBLE MATCHES','Base code and variants',
+      variantPool.length?'Choose the finish or colour variant.':'Requested variant was not found. Review the base-code alternatives.');
   }
   if((exact.size||base.size)&&!usable.length&&best)return result('ATTRIBUTE CONFLICT','Code validation',best.differences.join('; '));
   if(!exact.size&&!base.size&&!supplied.length&&nameMatches.length===1&&best&&!best.differences.length)
