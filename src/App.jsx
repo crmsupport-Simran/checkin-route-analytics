@@ -171,7 +171,7 @@ export default function App() {
       {view === 'joint-working' && <JointWorkingKpi report={report}/>}
       {view === 'joint-working-report' && <JointWorkingReport report={report} attendance={attendance}/>}
       {view === 'q1-q3-reports' && <Q1Q3ReportsDashboard report={report}/>}
-      {view === 'weekly-sales' && <WeeklySalesPerformanceDashboard report={report}/>}
+      {view === 'weekly-sales' && <WeeklySalesPerformanceDashboard report={report} dealerMaster={dealers}/>}
       {view === 'checkin-out' && <CheckinOutReport report={report}/>}
       {view === 'comp-off' && <CompOffReport report={report} attendance={attendance}/>}
       {view === 'location-master' && <LocationMaster onLoaded={setLocationRecords}/>}

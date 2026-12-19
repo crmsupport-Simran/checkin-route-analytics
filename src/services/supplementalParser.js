@@ -12,11 +12,15 @@ function dateValue(value) { if (value instanceof Date) return value; if (typeof 
 const dateKey = (date) => date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '';
 const dateText = (value) => { if (value == null || value === '' || value === 0 || value === '0') return ''; const date = dateValue(value); return date ? `${String(date.getDate()).padStart(2, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${date.getFullYear()}` : text(value); };
 
-function rowsFromBuffer(fileBuffer, expectedSheet) {
+function rowsFromBuffer(fileBuffer, expectedSheet, raw = true) {
   const book = XLSX.read(fileBuffer, { type: 'array', cellDates: true });
-  const sheetName = book.SheetNames.find((name) => normalize(name) === normalize(expectedSheet)) || book.SheetNames.find((name) => normalize(name).includes(normalize(expectedSheet).replace('report', ''))) || book.SheetNames[0];
+  const secondaryOrderSheet = normalize(expectedSheet) === normalize('Secondary Sales Report');
+  const sheetName = book.SheetNames.find((name) => normalize(name) === normalize(expectedSheet))
+    || (secondaryOrderSheet && book.SheetNames.find((name) => normalize(name).includes('secondaryordersummary')))
+    || book.SheetNames.find((name) => normalize(name).includes(normalize(expectedSheet).replace('report', '')))
+    || book.SheetNames[0];
   if (!sheetName) throw new Error('No worksheet was found in this file.');
-  const rows = XLSX.utils.sheet_to_json(book.Sheets[sheetName], { defval: '', raw: true });
+  const rows = XLSX.utils.sheet_to_json(book.Sheets[sheetName], { defval: '', raw });
   const columns = Object.fromEntries(Object.keys(rows[0] || {}).map((key) => [normalize(key), key]));
   return { sheetName, rows, columns };
 }
@@ -30,8 +34,8 @@ export function parseAttendanceBuffer(fileBuffer) {
 }
 
 export function parseDealersBuffer(fileBuffer) {
-  const { sheetName, rows, columns } = rowsFromBuffer(fileBuffer, 'Direct Dealer Report');
-  const dealers = rows.map((row, index) => { const get = headerGetter(row, columns); const assigned = text(get('Assigned Sales Users')); const point = validPoint(get('Latitude'), get('Longitude')); const assignments = employeeAssignments(assigned); return { id: `dealer-${index}`, companyName: text(get('Company Name')), accountCode: text(get('Account Code', 'Customer Code')), customerName: text(get('Customer Name')), customerType: text(get('Customer Type', 'Party Type')), mobile: text(get('Mobile', 'Mobile No', 'Mobile Number', 'Primary Mobile', 'Contact Number', 'Phone Number')), alternateMobile: text(get('Alternate Mobile No', 'Alternate Mobile Number')), state: text(get('State')), city: text(get('City')), district: text(get('District')), pincode: text(get('Pincode')), address: text(get('Address')), assignedSalesUsers: assigned, assignedUsers: Object.fromEntries(assignments.map((item) => [item.id, item.name])), assignedEmpIds: employeeIds(assigned), channelPartner: text(get('Assigned Channel Partner', 'Channel Partner')), lastOrder: text(get('Last Order')), lastVisit: dateText(get('Last Visit', 'Last Checkin Date', 'Last Check-In Date', 'Last Check In Date', 'Last Visited Date', 'Last Visit Date')), planDate: text(get('Plan Date')), beat: text(get('Assigned Beat')), point }; });
+  const { sheetName, rows, columns } = rowsFromBuffer(fileBuffer, 'Direct Dealer Report', false);
+  const dealers = rows.map((row, index) => { const get = headerGetter(row, columns); const assigned = text(get('Assigned Sales Users')); const point = validPoint(get('Latitude'), get('Longitude')); const assignments = employeeAssignments(assigned); return { id: `dealer-${index}`, companyName: text(get('Company Name')), accountCode: text(get('Account Code', 'Customer Code')), customerName: text(get('Customer Name')), customerType: text(get('Customer Type', 'Party Type')), mobile: text(get('Mobile', 'Mobile No', 'Mobile Number', 'Primary Mobile', 'Contact Number', 'Phone Number')), alternateMobile: text(get('Alternate Mobile No', 'Alternate Mobile Number')), state: text(get('State')), city: text(get('City')), district: text(get('District')), pincode: text(get('Pincode')), address: text(get('Address')), status: text(get('Status')), assignedSalesUsers: assigned, assignedUsers: Object.fromEntries(assignments.map((item) => [item.id, item.name])), assignedEmpIds: employeeIds(assigned), channelPartner: text(get('Assigned Channel Partner', 'Channel Partner')), lastOrder: text(get('Last Order')), lastVisit: dateText(get('Last Visit', 'Last Checkin Date', 'Last Check-In Date', 'Last Check In Date', 'Last Visited Date', 'Last Visit Date')), planDate: text(get('Plan Date')), beat: text(get('Assigned Beat')), point }; });
   const byEmployeeId = {}, byAccountCode = {}, byCity = {}, byState = {}, byBeat = {};
   const add = (map, key, dealer) => { if (key) (map[key] ||= []).push(dealer); };
   let validGps = 0; let unassigned = 0;
@@ -46,6 +50,7 @@ export function parseSecondaryOrdersBuffer(fileBuffer) {
   if (!hasColumn('Basic order value', 'Basic Amount')) throw new Error('The secondary order report must include “Basic order value” (Excel column V) or legacy “Basic Amount”. Q.5 uses this field only.');
   if (!hasColumn('Date Created', 'Order Date', 'Date', 'Invoice Date', 'Secondary Order Date')) throw new Error('The secondary order report must include a Date Created, Order Date, or Date column to assign weekly buckets.');
   if (!hasColumn('Order No', 'Order Number', 'Order ID', 'Sales Order No', 'Sales Order Number', 'SO Number', 'Invoice No', 'Invoice Number')) throw new Error('The secondary order report must include a unique Order No, Order ID, or Invoice No column.');
+  if (!hasColumn('Dealer ID', 'Retailer ID', 'Type ID', 'Customer ID')) throw new Error('The secondary order report must include a Dealer ID, Retailer ID, or Customer ID so orders can be matched to the exact Joint Working Check-In.');
   if (!hasColumn('Order Type')) throw new Error('The secondary order report must include an Order Type column.');
   if (!hasColumn('Status', 'Order Status')) throw new Error('The secondary order report must include a Status column.');
   const records = rows.map((row, index) => {
@@ -66,8 +71,14 @@ export function parseSecondaryOrdersBuffer(fileBuffer) {
       empId: text(firstNonblank('Emp ID', 'Employee ID', 'Employee Code', 'Sales User ID', 'User Code')),
       orderType: text(firstNonblank('Order Type')),
       status: text(firstNonblank('Status', 'Order Status')),
-      dealerId: text(firstNonblank('Dealer ID', 'Retailer ID', 'Type ID')),
+      dealerId: text(firstNonblank('Dealer ID', 'Retailer ID', 'Type ID', 'Customer ID')),
       companyName: text(firstNonblank('Company', 'Company Name', 'Dealer Name')),
+      mobile: text(firstNonblank('Mobile', 'Mobile No', 'Mobile Number', 'Phone Number', 'Contact Number')),
+      address: text(firstNonblank('Address', 'Dealer Address', 'Billing Address')),
+      state: text(firstNonblank('State')),
+      city: text(firstNonblank('City')),
+      district: text(firstNonblank('District')),
+      pincode: text(firstNonblank('Pincode', 'PIN Code', 'Postal Code')),
       basicAmount,
       rawBasicAmount: text(rawBasicAmount),
     };

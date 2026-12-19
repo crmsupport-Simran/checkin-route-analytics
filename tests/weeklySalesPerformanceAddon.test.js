@@ -6,7 +6,7 @@ import { buildWeeklyJointDaysAudit, buildWeeklySalesActualAudit, buildWeeklySale
 
 const row = (date, extra = {}) => ({
   date, salesUserName: 'Senior A', empId: '100', designation: 'MANAGER-SALES',
-  jointWorking: 'YES', jointWorkingName: 'Exec A', jointWorkingDesignation: 'EXECUTIVE-SALES', type: 'DEALER',
+  jointWorking: 'YES', jointWorkingName: 'Exec A', jointWorkingDesignation: 'EXECUTIVE-SALES', type: 'DEALER', typeId: 'R-1',
   ...extra,
 });
 
@@ -95,12 +95,13 @@ test('Q4 and Q5 use unique same-day approved or pending Visit Orders and Basic O
   const q1Q3 = calculateQ1Q3Reports(prepared, '2026-10');
   const territoryKpi = calculateJointWorkingKpis(prepareJointWorkingRows(records), '2026-10', { includeTerritory: true });
   const secondaryOrders = { records: [
-    { sourceRow: 2, orderId: 'SO-1', dateKey: '2026-10-01', empId: '100', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 1250.1 },
-    { sourceRow: 3, orderId: 'SO-1', dateKey: '2026-10-01', empId: '100', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 9999 },
-    { sourceRow: 4, orderId: 'SO-2', dateKey: '2026-10-02', empId: '100', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 100.2 },
-    { sourceRow: 5, orderId: 'SO-3', dateKey: '2026-10-08', empId: '100', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 2400.5 },
-    { sourceRow: 6, orderId: 'SO-4', dateKey: '2026-10-11', empId: '100', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 150.1 },
-    { sourceRow: 7, orderId: 'SO-5', dateKey: '2026-10-09', empId: '100', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 9999 },
+    { sourceRow: 2, orderId: 'SO-1', dateKey: '2026-10-01', empId: '100', dealerId: 'R-1', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 1250.1 },
+    { sourceRow: 3, orderId: 'SO-1', dateKey: '2026-10-01', empId: '100', dealerId: 'R-1', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 9999 },
+    { sourceRow: 4, orderId: 'SO-2', dateKey: '2026-10-02', empId: '100', dealerId: 'R-1', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 100.2 },
+    { sourceRow: 5, orderId: 'SO-3', dateKey: '2026-10-08', empId: '100', dealerId: 'R-2', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 2400.5 },
+    { sourceRow: 6, orderId: 'SO-4', dateKey: '2026-10-11', empId: '100', dealerId: 'R-3', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 150.1 },
+    { sourceRow: 7, orderId: 'SO-5', dateKey: '2026-10-09', empId: '100', dealerId: 'R-4', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 9999 },
+    { sourceRow: 8, orderId: 'SO-6', dateKey: '2026-10-01', empId: '100', dealerId: 'R-99', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 50000 },
   ] };
   const addon = calculateWeeklySalesPerformanceAddon(prepared, '2026-10', q1Q3, secondaryOrders, territoryKpi);
 
@@ -134,11 +135,11 @@ test('all weekly KPI actuals export source rows with contributions that reconcil
   const managerRows = prepareJointWorkingRows(records);
   const managerKpi = calculateJointWorkingKpis(managerRows, '2026-10', { includeTerritory: true });
   const secondaryOrders = { records: [
-    { sourceRow: 2, orderId: 'SO-1', dateKey: '2026-10-01', empId: '100', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 1250.1 },
-    { sourceRow: 3, orderId: 'SO-2', dateKey: '2026-10-02', empId: '100', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 100.2 },
-    { sourceRow: 4, orderId: 'SO-3', dateKey: '2026-10-08', empId: '100', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 2400.5 },
-    { sourceRow: 5, orderId: 'SO-4', dateKey: '2026-10-11', empId: '100', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 150.1 },
-    { sourceRow: 6, orderId: 'SO-5', dateKey: '2026-10-12', empId: '200', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 200 },
+    { sourceRow: 2, orderId: 'SO-1', dateKey: '2026-10-01', empId: '100', dealerId: 'R-1', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 1250.1 },
+    { sourceRow: 3, orderId: 'SO-2', dateKey: '2026-10-02', empId: '100', dealerId: 'R-1', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 100.2 },
+    { sourceRow: 4, orderId: 'SO-3', dateKey: '2026-10-08', empId: '100', dealerId: 'R-2', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 2400.5 },
+    { sourceRow: 5, orderId: 'SO-4', dateKey: '2026-10-11', empId: '100', dealerId: 'R-3', orderType: 'VISIT ORDER', status: 'APPROVED', basicAmount: 150.1 },
+    { sourceRow: 6, orderId: 'SO-5', dateKey: '2026-10-12', empId: '200', dealerId: 'R-7', orderType: 'VISIT ORDER', status: 'PENDING', basicAmount: 200 },
   ] };
   const addon = calculateWeeklySalesPerformanceAddon(prepared, '2026-10', calculateQ1Q3Reports(prepared, '2026-10'), secondaryOrders, managerKpi);
   const audit = buildWeeklySalesActualAudit(prepared, '2026-10', addon, managerKpi, { retainedRetailers: { week1: '4' } });

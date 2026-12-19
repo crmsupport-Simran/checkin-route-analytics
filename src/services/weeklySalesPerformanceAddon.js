@@ -4,8 +4,8 @@ export const WEEKLY_SALES_PERFORMANCE_ROWS = Object.freeze([
   { key: 'ssp', label: 'TOTAL NO. OF SSP (SENIOR SALES PERSON)', plan: 55, actualSource: 'Unique Manager + Territory employees with Joint Working = YES' },
   { key: 'jointDays', label: 'TOTAL DAYS OF JOINT WORKING', plan: 165, actualSource: 'Unique Manager + Territory employee/date pairs represented by qualifying Q.2 Check-Ins' },
   { key: 'retailersVisited', label: 'NO. OF RETAILERS VISITED', plan: 990, actualSource: 'Q.2 · Manager + Territory Joint Working KPI' },
-  { key: 'orders', label: 'NO. OF ORDERS RECEIVED FROM THE RETAILER VISITED', plan: 495, actualSource: 'Unique matched Visit Order ID · same employee and date · Approved or Pending' },
-  { key: 'orderAmount', label: 'TOTAL ORDER AMOUNT', plan: 9900000, actualSource: 'Secondary Order Report · matched Visit Order · Basic Order Value' },
+  { key: 'orders', label: 'NO. OF ORDERS RECEIVED FROM THE RETAILER VISITED', plan: 495, actualSource: 'Unique Visit Order ID · same-day Joint Working counter by Dealer ID or inquiry contact identity' },
+  { key: 'orderAmount', label: 'TOTAL ORDER AMOUNT', plan: 9900000, actualSource: 'Basic Order Value once per unique same-counter Joint Working Visit Order' },
   { key: 'averageOrderValue', label: 'AVERAGE ORDER VALUE', plan: 10000, actualSource: 'Calculated · Total Order Amount ÷ No. of Orders Received' },
   { key: 'retainedRetailers', label: 'OLD RETAILER RETAINED', plan: 55, actualSource: 'Manual actual' },
   { key: 'newRetailers', label: 'NEW RETAILER ADDED', plan: 55, actualSource: 'NCOT Report · unique dealer created after same-day Check-In · Joint Working = YES; manual fallback' },
@@ -37,11 +37,98 @@ export function saveWeeklySalesPlanOverrides(currentOverrides = {}, month, month
 }
 
 const normalize = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleUpperCase();
-const SECONDARY_ORDER_TYPES = new Set(['SECONDARY', 'SECONDARY ORDER COUNT']);
-const isSecondarySalesType = (value) => normalize(value).split(',').some((token) => SECONDARY_ORDER_TYPES.has(token.trim()));
 const normalizeOrderToken = (value) => normalize(value).replace(/[^A-Z0-9]/g, '');
 const isAcceptedVisitOrder = (record) => normalizeOrderToken(record?.orderType) === 'VISITORDER'
   && ['APPROVED', 'PENDING'].includes(normalizeOrderToken(record?.status));
+const contactKey = (value) => String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase().replace(/[^A-Z0-9]/g, '');
+const phoneKey = (value) => { const digits = String(value ?? '').replace(/\D/g, ''); return digits.length >= 10 ? digits.slice(-10) : digits; };
+const dealerCodeKey = (value) => normalizeOrderToken(value);
+function contactMatch(order, checkIn, dealerMasterById) {
+  const orderDealer = dealerMasterById.get(dealerCodeKey(order.dealerId));
+  const checkInDealer = normalize(checkIn.type) === 'DEALER' ? dealerMasterById.get(dealerCodeKey(checkIn.typeId)) : null;
+  const orderName = contactKey(orderDealer?.companyName || order.companyName);
+  const checkInName = contactKey(checkInDealer?.companyName || checkIn.companyName);
+  const orderMobile = phoneKey(orderDealer?.mobile || order.mobile);
+  const checkInMobile = phoneKey(checkInDealer?.mobile || checkIn.mobile);
+  const orderAddress = contactKey(orderDealer?.address || order.address);
+  const checkInAddress = contactKey(checkInDealer?.address || checkIn.address || checkIn.checkInLocation);
+  const nameMatch = Boolean(orderName && checkInName && orderName === checkInName);
+  const phoneMatch = Boolean(orderMobile && checkInMobile && orderMobile === checkInMobile);
+  const addressMatch = Boolean(orderAddress && checkInAddress && orderAddress.length >= 12
+    && (orderAddress === checkInAddress || orderAddress.includes(checkInAddress) || checkInAddress.includes(orderAddress)));
+  const pincodeMatch = Boolean(contactKey(orderDealer?.pincode || order.pincode)
+    && contactKey(checkInDealer?.pincode || checkIn.pincode)
+    && contactKey(orderDealer?.pincode || order.pincode) === contactKey(checkInDealer?.pincode || checkIn.pincode));
+  const locationMatch = Boolean(contactKey(orderDealer?.city || order.city)
+    && contactKey(checkInDealer?.city || checkIn.city)
+    && contactKey(orderDealer?.city || order.city) === contactKey(checkInDealer?.city || checkIn.city));
+  const regionMatch = Boolean((contactKey(orderDealer?.district || order.district)
+    && contactKey(checkInDealer?.district || checkIn.district)
+    && contactKey(orderDealer?.district || order.district) === contactKey(checkInDealer?.district || checkIn.district))
+    || (contactKey(orderDealer?.state || order.state)
+      && contactKey(checkInDealer?.state || checkIn.stateName)
+      && contactKey(orderDealer?.state || order.state) === contactKey(checkInDealer?.state || checkIn.stateName)));
+  const hasConflictingPhones = orderMobile && checkInMobile && !phoneMatch;
+  const matched = hasConflictingPhones ? nameMatch && addressMatch
+    : phoneMatch || nameMatch || (addressMatch && (pincodeMatch || locationMatch || regionMatch));
+  if (!matched) return null;
+  return { score: (phoneMatch ? 100 : 0) + (nameMatch ? 50 : 0) + (addressMatch ? 20 : 0) + (pincodeMatch ? 5 : 0) + (locationMatch ? 2 : 0), method: phoneMatch ? 'Dealer contact: mobile' : nameMatch ? 'Dealer contact: name' : 'Dealer contact: address and location' };
+}
+function matchOrderToCheckIn(order, candidates, dealerMasterById) {
+  const exact = candidates.filter((checkIn) => normalize(checkIn.type) === 'DEALER'
+    && dealerCodeKey(checkIn.typeId) && dealerCodeKey(checkIn.typeId) === dealerCodeKey(order.dealerId));
+  if (exact.length) return { checkIn: exact[0], method: 'Dealer ID / Type ID' };
+  // Contact matching is reserved for inquiries converted into dealers.
+  // Different existing dealer IDs must never be joined by a similar name.
+  const scored = candidates.filter((checkIn) => ['ENQUIRY', 'INQUIRY'].includes(normalize(checkIn.type)))
+    .map((checkIn) => ({ checkIn, match: contactMatch(order, checkIn, dealerMasterById) })).filter(({ match }) => match);
+  if (!scored.length) return null;
+  const bestScore = Math.max(...scored.map(({ match }) => match.score));
+  const best = scored.filter(({ match }) => match.score === bestScore);
+  const uniqueCounters = new Set(best.map(({ checkIn }) => dealerCodeKey(checkIn.typeId) || `${contactKey(checkIn.companyName)}|${phoneKey(checkIn.mobile)}`));
+  return uniqueCounters.size === 1 ? { checkIn: best[0].checkIn, method: best[0].match.method } : null;
+}
+
+/** Reconcile distinct counters and orders without discarding separate orders. */
+export function buildWeeklyOrderReconciliation(matchedByWeek = {}) {
+  return WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key, label }) => {
+    const orders = matchedByWeek[key] || [];
+    const counterDays = new Map();
+    const zones = new Map();
+    const counterKey = (order) => dealerCodeKey(order.dealerId)
+      || `CONTACT:${contactKey(order.companyName)}|${phoneKey(order.mobile)}`;
+    for (const order of orders) {
+      const counter = counterKey(order);
+      const day = `${order.dateKey}|${counter}`;
+      counterDays.set(day, (counterDays.get(day) || 0) + 1);
+      const zone = order.matchedCheckIn?.zonalManager || '(Unassigned)';
+      const group = zones.get(zone) || { zone, counters: new Set(), days: new Set(), orderCount: 0, amount: 0, missingAmount: false };
+      group.counters.add(counter);
+      group.days.add(day);
+      group.orderCount += 1;
+      if (order.basicAmount == null || !Number.isFinite(Number(order.basicAmount))) group.missingAmount = true;
+      else group.amount += Number(order.basicAmount);
+      zones.set(zone, group);
+    }
+    return {
+      key, label,
+      zones: [...zones.values()].map((group) => ({
+        zone: group.zone, counters: group.counters.size, counterDays: group.days.size,
+        orderCount: group.orderCount, amount: group.missingAmount ? null : group.amount,
+      })).sort((a, b) => a.zone.localeCompare(b.zone)),
+      detail: orders.map((order) => {
+        const count = counterDays.get(`${order.dateKey}|${counterKey(order)}`);
+        return {
+          week: label, date: order.dateKey, zone: order.matchedCheckIn?.zonalManager || '(Unassigned)',
+          dealerId: order.dealerId, company: order.companyName, orderId: order.orderId,
+          basicAmount: order.basicAmount, orderSourceRow: order.sourceRow,
+          checkInSourceRow: order.matchedCheckIn?.sourceRow, matchMethod: order.matchMethod,
+          ordersOnCounterDay: count,
+        };
+      }),
+    };
+  });
+}
 const roundUpToWhole = (value) => value === 0 ? 0 : Math.ceil(value - Number.EPSILON * Math.max(1, Math.abs(value)));
 const allowedSenior = new Set(Q1_Q3_REPORT_DESIGNATION_RULES.managerTsoTsiTsm.map(normalize));
 
@@ -207,12 +294,13 @@ export function buildWeeklySalesActualAudit(prepared, month, addon, managerKpiRe
         orderStatus: order.status,
         dealerId: order.dealerId,
       };
+      const orderMatchRule = `Matched to this same-day Joint Working + Secondary counter by ${order.matchMethod || 'counter identity'}; unique Order ID counted once.`;
       rows.push(weeklyAuditRow('NO. OF ORDERS RECEIVED FROM THE RETAILER VISITED', week.key, addon.actualByRow.orders[week.key], auditRecord, {
         orderRetailer: 1,
-      }, 'Unique Order ID from the Secondary Order Report; Order Type is Visit Order, status is Approved or Pending, and employee ID (name fallback) + date match a Joint Working = YES + Secondary sales Check-In.'));
+      }, `Unique Visit Order ID from Secondary Order Report; ${orderMatchRule}`));
       rows.push(weeklyAuditRow('TOTAL ORDER AMOUNT', week.key, addon.actualByRow.orderAmount[week.key], auditRecord, {
         orderAmount: order.basicAmount,
-      }, 'Basic Order Value from each qualifying, unique matched Visit Order in the Secondary Order Report.'));
+      }, `Basic Order Value counted once per qualifying Visit Order; ${orderMatchRule}`));
       rows.push(weeklyAuditRow('AVERAGE ORDER VALUE', week.key, addon.actualByRow.averageOrderValue[week.key], auditRecord, {
         orderRetailer: 1,
         orderAmount: order.basicAmount,
@@ -319,7 +407,7 @@ function calculateNewRetailerActuals(prepared, month, ncotReport) {
   return { loaded: true, weeks: hasCheckInMonth ? weeks : Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key, null])), audit, statuses };
 }
 
-export function calculateWeeklySalesPerformanceAddon(prepared, month, q1Q3Result, secondaryOrders = null, managerKpiResult = null, ncotReport = null) {
+export function calculateWeeklySalesPerformanceAddon(prepared, month, q1Q3Result, secondaryOrders = null, managerKpiResult = null, ncotReport = null, masterDealers = []) {
   const ssp = newWeekSets();
   const jointDays = newWeekSets();
   const ordersByWeek = newWeekSets();
@@ -344,30 +432,31 @@ export function calculateWeeklySalesPerformanceAddon(prepared, month, q1Q3Result
       ssp[bucket].add(identity);
     }
   }
-  const eligibleCheckInsByEmployeeDay = new Map();
+  const eligibleCheckInsByDate = new Map();
+  const dealerMasterById = new Map(masterDealers.map((dealer) => [dealerCodeKey(dealer.accountCode), dealer]).filter(([id]) => id));
   for (const row of prepared.rowsByMonth?.get(month) || []) {
-    if (row.jointWorking !== 'YES' || !isSecondarySalesType(row.designationSalesType)) continue;
-    const identity = row.empId ? `ID:${normalize(row.empId)}` : (row.salesUserKey ? `NAME:${normalize(row.salesUserKey)}` : '');
-    if (!identity || !row.dateKey) continue;
-    const key = `${identity}|${row.dateKey}`;
-    const matches = eligibleCheckInsByEmployeeDay.get(key) || [];
+    if (row.jointWorking !== 'YES') continue;
+    if (!row.dateKey) continue;
+    const matches = eligibleCheckInsByDate.get(row.dateKey) || [];
     matches.push(row);
-    eligibleCheckInsByEmployeeDay.set(key, matches);
+    eligibleCheckInsByDate.set(row.dateKey, matches);
   }
   const seenOrderIds = new Set();
   for (const order of secondaryOrders?.records || []) {
     if (!isAcceptedVisitOrder(order) || !order.orderId || !order.dateKey) continue;
     const bucket = getWeeklySalesPerformanceBucket(order.dateKey, month);
     if (!bucket) continue;
-    const identity = order.empId ? `ID:${normalize(order.empId)}` : (normalize(order.salesUserName) ? `NAME:${normalize(order.salesUserName)}` : '');
-    if (!identity || seenOrderIds.has(normalize(order.orderId))) continue;
-    const matches = eligibleCheckInsByEmployeeDay.get(`${identity}|${order.dateKey}`);
-    if (!matches?.length) continue;
+    if (seenOrderIds.has(normalize(order.orderId))) continue;
+    // Joint Working can be recorded under the SSP while the salesperson punches the order.
+    // The business match is the same calendar date and the same counter, not the order creator.
+    const candidates = eligibleCheckInsByDate.get(order.dateKey) || [];
+    const match = matchOrderToCheckIn(order, candidates, dealerMasterById);
+    if (!match) continue;
     seenOrderIds.add(normalize(order.orderId));
     ordersByWeek[bucket].add(normalize(order.orderId));
     if (order.basicAmount === null || order.basicAmount === undefined || !Number.isFinite(Number(order.basicAmount))) missingOrderAmountsByWeek[bucket].add(normalize(order.orderId));
     else basicAmountByWeek[bucket] += Number(order.basicAmount);
-    matchedSecondaryOrdersByWeek[bucket].push({ ...order, matchedCheckIn: matches[0] });
+    matchedSecondaryOrdersByWeek[bucket].push({ ...order, matchMethod: match.method, matchedCheckIn: match.checkIn });
   }
   const hasSecondaryOrderReport = Array.isArray(secondaryOrders?.records);
   const orderAmount = Object.fromEntries(WEEKLY_SALES_PERFORMANCE_WEEKS.map(({ key }) => [key,
