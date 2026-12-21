@@ -45,6 +45,19 @@ test('refuses missing Alias, unresolved suggestions and formula cells',()=>{
   const formula=XLSX.write(wb,{type:'array',bookType:'xlsx'});
   assert.throws(()=>exportOriginalDs(formula,party(formula),index,'DS.xlsx'),/contains a formula/);
 });
+
+test('exports verified SKUs to an explicitly selected existing DMS Code column',()=>{
+  const source=makeBook(false),parsed=party(source);
+  assert.equal(parsed.hasAlias,false);
+  assert.equal(parsed.hasDmsCode,true);
+  const output=exportOriginalDs(source,parsed,index,'DS.xlsx','dms-code');
+  const before=unzipSync(new Uint8Array(source)),after=unzipSync(output);
+  for(const name of Object.keys(before))if(name!=='xl/worksheets/sheet1.xml')assert.deepEqual(after[name],before[name],name);
+  const sheet=XLSX.read(output,{type:'array',cellFormula:true}).Sheets['DS & stock'];
+  assert.equal(sheet.B3.v,'ABC-123/CPF');
+  assert.equal(sheet.B4.v,'KEEP');
+  assert.equal(sheet.C3.f,'20+22');
+});
 test('preserves CSV quoting, BOM, line endings and non-Alias fields',()=>{
   const original='\ufeffItem Name,Alias,Qty\r\n"BIB, COCK","OLD",42\r\nUnresolved,KEEP,10\r\n';
   const source=new TextEncoder().encode(original).buffer;

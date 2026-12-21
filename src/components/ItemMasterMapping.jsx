@@ -31,6 +31,8 @@ export default function ItemMasterMapping(){
   const [review,setReview]=useState(null),[sku,setSku]=useState(''),[lookup,setLookup]=useState(''),[remarks,setRemarks]=useState('');
   const index=useMemo(()=>result?buildItemIndex(result.items):null,[result]);
   const party=result?.parties[partyIndex];
+  const exportTarget=party?.hasAlias?'alias':party?.hasDmsCode?'dms-code':null;
+  const exportLabel=exportTarget==='alias'?'Alias':'DMS Code';
   const pendingAliases=party?.rows.filter(isUnverifiedMapping).length||0;
   const verifiedAliases=(party?.rows.length||0)-pendingAliases;
   const filtered=useMemo(()=>party?party.rows.filter(r=>(!status||r.status===status)&&(!search||[r.name,r.sku,r.mappedSku].some(v=>String(v||'').toLowerCase().includes(search.toLowerCase())))):[],[party,status,search]);
@@ -72,9 +74,9 @@ export default function ItemMasterMapping(){
     setError('');
     try{const {exportOriginalDs,downloadOriginalDs}=await import('../services/originalDsExport');
       const file=uploads[partyIndex].file;
-      const bytes=exportOriginalDs(await file.arrayBuffer(),party,index,file.name);
+      const bytes=exportOriginalDs(await file.arrayBuffer(),party,index,file.name,exportTarget);
       downloadOriginalDs(bytes,file.name);
-      setNotice('Original DS format exported. Only verified Alias cells were updated.');
+      setNotice('Original DS format exported. Only verified '+exportLabel+' cells were updated.');
     }catch(e){setError(e.message||'Excel export failed.');}
   };
   return <section className="im-module card">
@@ -97,14 +99,14 @@ export default function ItemMasterMapping(){
     {error&&<p className="im-error" role="alert">{error}</p>}{notice&&<p className="im-notice" role="status">{notice}</p>}
     {result&&party&&<div className="im-results">
       <div className="im-actions"><label>Party <select value={partyIndex} onChange={e=>{setPartyIndex(Number(e.target.value));setPage(1);setReview(null);setStatus('');setSearch('');setPartialExport(false);setError('');}}>{result.parties.map((p,i)=><option key={i} value={i}>{p.name}</option>)}</select></label>
-        <button className="primary" disabled={!party.hasAlias||party.legacyXls||!verifiedAliases||(pendingAliases>0&&!partialExport)} onClick={download}>Download original DS with Alias</button>
+        <button className="primary" disabled={!exportTarget||party.legacyXls||!verifiedAliases||(pendingAliases>0&&!partialExport)} onClick={download}>Download original DS{exportTarget?' with '+exportLabel:''}</button>
         <button className="secondary" onClick={saveApproved}>Save approved mappings</button></div>
       <div className="im-export-note" role="status">
         <b>DS / ERP export</b>
-        {!party.hasAlias?<p>No unique Alias column exists in this DS file. Upload the original template containing Alias. No columns will be added or repurposed.</p>:
+        {!exportTarget?<p>No unique Alias or DMS Code column exists in this DS file. Upload the original template containing one of these columns. No columns will be added.</p>:
           party.legacyXls?<p>Legacy binary XLS cannot be safely edited here. Save a copy as XLSX in Excel, then upload it.</p>:
-          <><p>{fmt(verifiedAliases)} verified aliases will be written into the original file. All other cells, sheets, columns and layout stay unchanged. Existing Alias values on verified rows will be replaced.</p>
-          {pendingAliases>0&&<label><input type="checkbox" checked={partialExport} onChange={e=>setPartialExport(e.target.checked)}/> I understand {fmt(pendingAliases)} unresolved rows retain their original Alias values.</label>}</>}
+          <><p>{exportTarget==='dms-code'?'No unique Alias column was found. The existing DMS Code column will receive verified master SKUs. ':''}{fmt(verifiedAliases)} verified {exportLabel} cells will be updated. All other cells, sheets, columns and layout stay unchanged. Existing {exportLabel} values on verified rows will be replaced.</p>
+          {pendingAliases>0&&<label><input type="checkbox" checked={partialExport} onChange={e=>setPartialExport(e.target.checked)}/> Download with {fmt(pendingAliases)} unresolved rows retaining their original {exportLabel} values.</label>}</>}
       </div>
       <div className="im-stats">{[['Master SKUs',result.items.length],['Party records',party.rows.length],['Mapped',party.rows.filter(r=>!isUnverifiedMapping(r)).length],['Needs review',party.rows.filter(isUnverifiedMapping).length]].map(([label,n])=><div key={label}><small>{label}</small><strong>{fmt(n)}</strong></div>)}</div>
       <div className="im-actions"><input placeholder="Search product or SKU" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>

@@ -143,7 +143,8 @@ export function parsePartyItems(buffer){
     rows.push({sourceRow:i+1,name,sku:skuCols.map(j=>cell(r,j)).filter(Boolean).join(' | '),
       group:cell(r,group),brand:cell(r,brand),color:cell(r,color),original});
   }
-  return {sheetName:h.sheet.name,headers,rows,hasAlias:headerRow.filter(v=>header(v)==='ALIAS').length===1};
+  return {sheetName:h.sheet.name,headers,rows,hasAlias:headerRow.filter(v=>header(v)==='ALIAS').length===1,
+    hasDmsCode:headerRow.filter(v=>header(v)==='DMSCODE').length===1};
 }
 export function masterVersion(items){
   let h=2166136261;

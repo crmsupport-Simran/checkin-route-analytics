@@ -12,7 +12,11 @@ function attr(tag,name){
   const m=tag.match(new RegExp('(?:^|\\s)'+escaped+'\\s*=\\s*(["\'])([\\s\\S]*?)\\1'));
   return m?xmlDecode(m[2]):'';
 }
-function locateAlias(book,sheetName){
+const targetHeaders={alias:'ALIAS','dms-code':'DMSCODE'};
+function locateTarget(book,sheetName,target){
+  const expected=targetHeaders[target];
+  if(!expected)throw Error('Choose an existing Alias or DMS Code column.');
+  const label=target==='alias'?'Alias':'DMS Code';
   const sheet=book.Sheets[sheetName];
   if(!sheet)throw Error('The original DS worksheet was not found.');
   const range=sheet['!ref']?XLSX.utils.decode_range(sheet['!ref']):null;
@@ -21,13 +25,13 @@ function locateAlias(book,sheetName){
     range:{s:{r:0,c:0},e:{r:Math.min(24,range.e.r),c:range.e.c}}});
   const names=new Set(['ITEMNAME','ITEMDESCRIPTION','PRODUCTNAME','PRODUCTDESCRIPTION','NAME','DESCRIPTION']);
   for(let r=0;r<rows.length;r++){
-    const row=rows[r], aliases=row.map((v,c)=>norm(v)==='ALIAS'?c:-1).filter(c=>c>=0);
+    const row=rows[r], aliases=row.map((v,c)=>norm(v)===expected?c:-1).filter(c=>c>=0);
     if(!row.some(v=>names.has(norm(v))))continue;
-    if(aliases.length!==1)throw Error(aliases.length?'Multiple Alias columns found. The DS export cannot choose safely.':
-      'This DS file has no Alias column. Upload the original DS template containing Alias. No columns will be added.');
+    if(aliases.length!==1)throw Error(aliases.length?'Multiple '+label+' columns found. The DS export cannot choose safely.':
+      'This DS file has no '+label+' column. No columns will be added.');
     return {column:aliases[0],headerRow:r+1};
   }
-  throw Error('Could not locate the DS item header and Alias column.');
+  throw Error('Could not locate the DS item header and '+label+' column.');
 }
 function sheetPath(parts,name){
   const workbook=strFromU8(parts['xl/workbook.xml']||new Uint8Array());
@@ -51,8 +55,8 @@ function updateRow(body,number,column,sku,prefix){
   const current=cells.find(m=>attr(m[2],'r')===ref);
   const content='<'+prefix+'is><'+prefix+'t>'+xmlEscape(sku)+'</'+prefix+'t></'+prefix+'is>';
   if(current){
-    if(/<(?:[\w.-]+:)?f\b/.test(current[3]||''))throw Error('Alias '+ref+' contains a formula. Export stopped to preserve it.');
-    if(/<(?:[\w.-]+:)?extLst\b/.test(current[3]||''))throw Error('Alias '+ref+' contains cell extensions. Export stopped to preserve them.');
+    if(/<(?:[\w.-]+:)?f\b/.test(current[3]||''))throw Error('Destination cell '+ref+' contains a formula. Export stopped to preserve it.');
+    if(/<(?:[\w.-]+:)?extLst\b/.test(current[3]||''))throw Error('Destination cell '+ref+' contains cell extensions. Export stopped to preserve them.');
     const attrs=current[2].replace(/\s+t\s*=\s*(["'])[\s\S]*?\1/g,'');
     const replacement='<'+current[1]+attrs+' t="inlineStr">'+content+'</'+current[1]+'>';
     return body.slice(0,current.index)+replacement+body.slice(current.index+current[0].length);
@@ -98,20 +102,20 @@ function csvRecords(input,delimiter){
   if(start<input.length||row.length){row.push({start,end:i,value:input.slice(start,i).replace(/^"([\s\S]*)"$/,'$1').replace(/""/g,'"')});records.push(row);}
   return records;
 }
-function patchCsv(bytes,updates,column,headerRow){
+function patchCsv(bytes,updates,column,headerRow,target){
   let input;
   try{input=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}
   catch{throw Error('This CSV is not UTF-8. Save a copy as UTF-8 CSV before exporting.');}
   let records;
   for(const delimiter of [',',';','\t']){
     const candidate=csvRecords(input,delimiter);
-    if(norm(candidate[headerRow-1]?.[column]?.value)==='ALIAS'){records=candidate;break;}
+    if(norm(candidate[headerRow-1]?.[column]?.value)===targetHeaders[target]){records=candidate;break;}
   }
-  if(!records)throw Error('Could not verify the original CSV delimiter and Alias column.');
+  if(!records)throw Error('Could not verify the original CSV delimiter and destination column.');
   const edits=[];
   for(const [row,sku] of updates){
     const field=records[row-1]?.[column];
-    if(!field)throw Error('A CSV row is missing its Alias field. Export stopped.');
+    if(!field)throw Error('A CSV row is missing its destination field. Export stopped.');
     const quoted=input[field.start]==='"';
     const value=quoted?'"'+sku.replace(/"/g,'""')+'"':/[",;\t\r\n]/.test(sku)?'"'+sku.replace(/"/g,'""')+'"':sku;
     edits.push({start:field.start,end:field.end,value});
@@ -119,14 +123,14 @@ function patchCsv(bytes,updates,column,headerRow){
   for(const e of edits.sort((a,b)=>b.start-a.start))input=input.slice(0,e.start)+e.value+input.slice(e.end);
   return new TextEncoder().encode(input);
 }
-export function exportOriginalDs(buffer,party,index,fileName){
+export function exportOriginalDs(buffer,party,index,fileName,target='alias'){
   const bytes=new Uint8Array(buffer);
   const isZip=bytes[0]===0x50&&bytes[1]===0x4b;
   const isOle=bytes[0]===0xd0&&bytes[1]===0xcf;
   if(isOle)throw Error('Legacy binary XLS cannot be safely patched here. Save a copy as XLSX in Excel, then upload that DS copy.');
   if(!isZip&&!/\.csv$/i.test(fileName))throw Error('Unsupported DS format. Use an XLSX workbook or UTF-8 CSV with an Alias column.');
   const book=XLSX.read(bytes,{type:'array'});
-  const {column,headerRow}=locateAlias(book,party.sheetName);
+  const {column,headerRow}=locateTarget(book,party.sheetName,target);
   const updates=new Map();
   for(const row of party.rows){
     if(isUnverifiedMapping(row))continue;
@@ -135,7 +139,7 @@ export function exportOriginalDs(buffer,party,index,fileName){
     updates.set(row.sourceRow,row.mappedSku);
   }
   if(!updates.size)throw Error('No verified aliases are available to export. Review and confirm mappings first.');
-  if(!isZip)return patchCsv(bytes,updates,column,headerRow);
+  if(!isZip)return patchCsv(bytes,updates,column,headerRow,target);
   const parts=unzipSync(bytes);
   if(Object.keys(parts).some(p=>/^_xmlsignatures\//i.test(p)))throw Error('This workbook is digitally signed. Editing would invalidate its signature.');
   const path=sheetPath(parts,party.sheetName);
