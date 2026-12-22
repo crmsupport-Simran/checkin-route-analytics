@@ -4,13 +4,13 @@ export async function exportItemMapping(party,index,version){
   const XLSX=(await import('xlsx-js-style')).default;
   const lookup=sku=>index.items[index.bySku.get(sku)];
   const rows=party.rows.map(r=>{
-    const m=lookup(r.mappedSku);
+    const m=lookup(r.mappedSku), suggestion=lookup(r.primarySuggestedSku), proposed=m||suggestion;
     return {
       'Party Name':party.name,'Original Customer SKU':r.sku,'Original Customer Product Name':r.name,
       'Original Brand':r.brand,'Original Colour':r.color,'Original Segment':'','Original Group':r.group,
-      'Mapped Item Master SKU':m?.sku||'','Official Product Name':m?.name||'',
-      'Official Brand':m?.brand||'','Official Colour':m?.color||'','Official Segment':m?.segment||'',
-      'Official Group':m?.group||'','Confidence Score':r.score,'Mapping Method':r.method,
+      'Mapped Item Master SKU':m?.sku||'','Primary suggested SKU':isUnverifiedMapping(r)?suggestion?.sku||'':'','Official Product Name':proposed?.name||'',
+      'Official Brand':proposed?.brand||r.masterBrand||'','Official Colour':proposed?.color||'','Official Segment':proposed?.segment||'',
+      'Official Group':proposed?.group||'','Confidence Score':r.score,'Mapping Method':r.method,
       'Mapping Status':r.displayStatus||r.status,'Mismatch Reason':r.reason,'Verification Remarks':r.remarks||'',
       'Evidence':JSON.stringify(r.candidates?.[0]?.evidence||{}),'Approved by':r.approvedBy||'','Approved at':r.approvedAt||'',
       'Suggested Item Master SKUs':isUnverifiedMapping(r)?(r.suggestedSkus||[]).join(' | '):'',
@@ -31,7 +31,7 @@ export async function exportItemMapping(party,index,version){
   });
   const counts=Object.fromEntries([...new Set(party.rows.map(r=>r.status))].map(s=>[s,party.rows.filter(r=>r.status===s).length]));
   const summary=[['Party',party.name],['Source file',party.fileName],['Master version',version],['Total records',party.rows.length],
-    ['Mapped records',party.rows.filter(r=>!isUnverifiedMapping(r)).length],['Mapped percentage',party.rows.length?party.rows.filter(r=>!isUnverifiedMapping(r)).length/party.rows.length:0],
+    ['Codes provided (including review)',party.rows.filter(r=>lookup(r.mappedSku||r.primarySuggestedSku)).length],['Mapped records',party.rows.filter(r=>!isUnverifiedMapping(r)).length],['Mapped percentage',party.rows.length?party.rows.filter(r=>!isUnverifiedMapping(r)).length/party.rows.length:0],
     ...Object.entries(counts),['Review','Suggested or conflicting SKUs require review and are excluded from the mapping dictionary. Blank mapped SKUs also require review.']];
   const wb=XLSX.utils.book_new();
   function add(name,records,headers){

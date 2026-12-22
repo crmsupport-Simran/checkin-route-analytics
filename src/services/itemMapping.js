@@ -7,7 +7,7 @@ const text = v => v == null ? '' : v instanceof Date ? v.toISOString() : String(
 const key = v => text(v).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const header = v => key(v);
 const codePattern = /\b[A-Z]{2,8}(?:\s*[-:]\s*[A-Z]{1,4})?[\s:/-]*\d{2,12}(?:\/[A-Z0-9.]{1,12})*\b/gi;
-const nonModels=new Set('MM CM SCH SDR CLASS IN WAY NO TYPE COCK PIPE BASIN TRAP SIZE DIA LENGTH MODEL OUTLET BEND TEE VALVE MIXER PCS ANGLE BODY PRESSURE'.split(' '));
+const nonModels=new Set('MM CM SCH SDR CLASS IN WAY NO TYPE COCK PIPE BASIN TRAP SIZE DIA LENGTH MODEL OUTLET BEND TEE VALVE MIXER PCS ANGLE BODY PRESSURE SHOWER ARM ROUND SQUARE COLOUR COLOR'.split(' '));
 const codesIn = v => [...text(v).toUpperCase().matchAll(codePattern)].filter(m=>!nonModels.has(key(m[0].match(/^[A-Z]+/)?.[0]))).map(m=>m[0].trim());
 const modelPattern = /\b([A-Z]{2,8}(?:\s*[-:/]\s*[A-Z]{1,4})?)[\s:/-]*(\d{2,12})\b/gi;
 const variantAliases = {
@@ -36,7 +36,6 @@ function masterVariants(sku,rules) {
   const m=modelCodes(sku)[0];
   return m?variantTokens(m.tail,rules):new Set();
 }
-const colors = {WHITE:'WHITE',WHT:'WHITE',WH:'WHITE',BLUE:'BLUE',BLU:'BLUE',BLACK:'BLACK',BLK:'BLACK',GREY:'GREY',GRAY:'GREY',GRY:'GREY',RED:'RED',GOLD:'GOLD',COPPER:'COPPER',CHROME:'CHROME',SILVER:'SILVER',IVORY:'IVORY',PINK:'PINK',GREEN:'GREEN',BEIGE:'BEIGE',BROWN:'BROWN',BRONZE:'BRONZE'};
 const types = [
   ['CONCEALED STOP COCK',/\bCONCEALED\s*STOP\s*COCK\b/],
   ['BALL VALVE HANDLE',/\bBALL\s*VALVE\s*HANDLE\b/],
@@ -52,7 +51,8 @@ const types = [
   ['SWAN NECK',/\bSWAN\s*NECK\b/],['CLOSET',/\b(?:CLOSET|WC)\b/],['BASIN',/\bBASIN\b/],
 ];
 function normalizeWords(value,rules=DEFAULT_MAPPING_RULES) {
-  let s=text(value).toUpperCase();
+  let s=text(value).toUpperCase().normalize('NFKC');
+  s=s.replace(/\bBIT\s+COCK\b/g,'BIB COCK').replace(/\bB\/C\b/g,'BIB COCK').replace(/\bALPHA PINE\b/g,'ALFA PINE').replace(/\bSQUARE SH\b/g,'SQUARE SHOWER').replace(/\bOH\b|\bO[.\s/]H[.]?/g,'OVERHEAD').replace(/\bBIBCOCK\b/g,'BIB COCK').replace(/\bLONGBODY\b|\bL\/BODY\b/g,'LONG BODY').replace(/\bOVER HEAD\b/g,'OVERHEAD').replace(/\bW\/H\b|\bW\//g,'WITH ').replace(/\bFLG\b/g,'FLANGE').replace(/\bSSARM\b/g,'SS ARM');
   for(const [from,to] of Object.entries(rules.words).sort((a,b)=>b[0].length-a[0].length)) {
     if(from==='TWO WAY'&&!/\b(COCK|MIXER|FAUCET)\b/.test(s))continue;
     const escaped=from.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -60,16 +60,41 @@ function normalizeWords(value,rules=DEFAULT_MAPPING_RULES) {
   }
   return s;
 }
-function attributes(name, code='',rules=DEFAULT_MAPPING_RULES) {
-  const s=normalizeWords(name,rules), raw=s+' '+text(code).toUpperCase();
-  const clean=s.replace(codePattern,m=>/^(?:SCH|SDR|CLASS|MM|CM|IN|WAY)\b/.test(m)?m:' ');
-  const protectedColours=[...raw.matchAll(/\bP\.(WH|IV)\b/g)].map(m=>'P.'+m[1]);
-  const colourText=raw.replace(/\bP\.(WH|IV)\b/g,' ');
-  const color=[...new Set([...protectedColours,...(colourText.match(/[A-Z]+/g)||[]).map(w=>rules.colours[w]||colors[w]).filter(Boolean)])].sort().join('|');
+// Keep master-code colours and description colours as evidence, not a blind union.
+function explicitColours(value,rules) {
+  const raw=normalizeWords(value,rules).replace(modelPattern,(m,prefix)=>nonModels.has(key(prefix))?m:' ');
+  return [...variantTokens(raw,rules)].filter(v=>!finishes.has(v)).sort();
+}
+const colourSet = a => new Set(String(a||'').split('|').filter(Boolean));
+function colourCompatible(wanted,actual){
+  // A plain white/ivory request may match P.WH/P.IV, but protected shades
+  // must be explicitly evidenced when requested.
+  const a=colourSet(actual);
+  return [...colourSet(wanted)].every(c=>a.has(c)||(c==='WH'&&a.has('P.WH'))||(c==='IV'&&a.has('P.IV')));
+}
+function colourSpecificity(wanted,actual){
+  const w=colourSet(wanted),a=colourSet(actual);
+  if(!w.size)return 0;
+  if(!colourCompatible(wanted,actual))return -100;
+  const extras=[...a].filter(c=>!w.has(c)&&!(c==='P.WH'&&w.has('WH'))&&!(c==='P.IV'&&w.has('IV')));
+  return 30-extras.length*8;
+}
+function attributes(name, code='',rules=DEFAULT_MAPPING_RULES,master=false) {
+  const s=normalizeWords(name,rules);
+  const clean=s.replace(modelPattern,(m,prefix)=>nonModels.has(key(prefix))?m:' ');
+  const desc=explicitColours(s,rules), codeColours=explicitColours(code,rules);
+  const shades=new Set([...desc,...codeColours]);
+  if(master){
+    // Official descriptions sometimes say P.WH while the code is /WH.
+    if(shades.has('P.WH'))shades.delete('WH');
+    if(shades.has('P.IV'))shades.delete('IV');
+  }
+  const color=[...shades].sort().join('|');
   const specs={};
-  for(const m of clean.matchAll(/\b(\d+(?:\.\d+)?)\s*[X×]\s*(\d+(?:\.\d+)?)(?:\s*MM)?\b/g))(specs.reducer||=[]).push(m[1]+'X'+m[2]);
-  for(const m of clean.matchAll(/\b(\d+(?:\.\d+)?)\s*[X×]\s*(\d+(?:\.\d+)?)(?:\s*MM)?\b/g))(specs.reducer||=[]).push(m[1]+'X'+m[2]);
-  for(const m of clean.matchAll(/\b(\d+(?:\.\d+)?)\s*(MM|CM|INCH(?:ES)?|")/g)){
+  const isFitting=/\b(?:CPVC|UPVC|PVC|SWR|AGRI|REDUCER|BUSH|TEE|ELBOW|COUPLER|ADAPTOR|FTA|MTA)\b/.test(clean)&&!/\b(?:SHOWER|SINK|BASIN|CLOSET)\b/.test(clean);
+  for(const m of clean.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:MM|CM|INCH(?:ES)?|["”])?\s*[X×]\s*(\d+(?:\.\d+)?)\s*(?:MM|CM|INCH(?:ES)?|["”])?/g))
+    (specs[isFitting?'reducer':'dimensions']||=[]).push(m[1]+'X'+m[2]);
+  for(const m of clean.replace(/\b\d+(?:\.\d+)?\s*(?:MM|CM|INCH(?:ES)?|["”])?\s*[X×]\s*\d+(?:\.\d+)?\s*(?:MM|CM|INCH(?:ES)?|["”])?/g," ").matchAll(/\b(\d+(?:\.\d+)?)\s*(MM|CM|INCH(?:ES)?|")/g)){
     const unit=['MM','CM'].includes(m[2])?'MM':'IN';
     const value=Number(m[1])*(m[2]==='CM'?10:1);
     (specs[unit]||=[]).push(value);
@@ -95,7 +120,7 @@ function attributes(name, code='',rules=DEFAULT_MAPPING_RULES) {
 }
 function differences(a,b){
   const out=[];
-  if(a.color&&b.color&&a.color!==b.color)out.push('Colour differs');
+  if(a.color&&b.color&&!colourCompatible(a.color,b.color))out.push('Colour differs');
   if(a.color&&!b.color)out.push('Master colour not specified');
   if(a.type&&b.type&&a.type!==b.type)out.push('Product type differs');
   for(const k of Object.keys(a.specs)){
@@ -104,6 +129,11 @@ function differences(a,b){
   }
   if((a.specs.in&&b.specs.way)||(a.specs.way&&b.specs.in))out.push('Confirm in-one versus multi-way specification');
   return out;
+}
+function coreName(value,rules=DEFAULT_MAPPING_RULES){
+  let s=normalizeWords(value,rules).replace(modelPattern,(m,prefix)=>nonModels.has(key(prefix))?m:' ');
+  s=s.replace(/\bSS\s*[- ]?ARM\b/g,'ARM').replace(/\bP\.(WH|IV)\b/g,' ').replace(/\b[A-Z]+\b/g,w=>(rules.colours[w]||variantAliases[w]||rules.brands[w]||finishes.has(w))?' ':w);
+  return key(s);
 }
 const stop=new Set('THE AND WITH FOR OF A AN PEARL PRODUCT STANDARD ITEM MM CM WHITE WH WHT BLUE BLU BLACK CHROME'.split(' '));
 function tokens(s){
@@ -221,7 +251,7 @@ export function masterVersion(items){
 }
 export function buildItemIndex(items,rules=DEFAULT_MAPPING_RULES){
   rules=validateRules(rules);
-  const bySku=new Map(),byNorm=new Map(),byBase=new Map(),byName=new Map(),inverted=new Map(),wordGrams=new Map(),bySpec=new Map(),byNumber=new Map();
+  const bySku=new Map(),byNorm=new Map(),byBase=new Map(),byName=new Map(),byCore=new Map(),inverted=new Map(),wordGrams=new Map(),bySpec=new Map(),byNumber=new Map();
   const add=(map,k,i)=>{if(!k)return;const list=map.get(k)||[];list.push(i);map.set(k,list);};
   const prepared=items.map((m,i)=>{
     bySku.set(m.sku,i);add(byNorm,key(m.sku),i);
@@ -229,9 +259,11 @@ export function buildItemIndex(items,rules=DEFAULT_MAPPING_RULES){
     for(const b of new Set([key(m.sku.split('/')[0]),model?.base,key(m.crm)]))add(byBase,b,i);
     if(model)add(byNumber,model.number,i);
     add(byName,key(normalizeWords(m.name,rules)),i);
+    add(byCore,coreName(m.name,rules),i);
+    if(m.busyName){add(byName,key(normalizeWords(m.busyName,rules)),i);add(byCore,coreName(m.busyName,rules),i);}
     const t=tokens(normalizeWords(m.name,rules));
     for(const w of t)add(inverted,w,i);
-    const attrs=attributes(m.name+' '+m.color,m.sku,rules);
+    const attrs=attributes(m.name+' '+(m.color||''),m.sku,rules,true);
     add(bySpec,specKey(attrs),i);
     return {...m,t,attrs};
   });
@@ -239,7 +271,7 @@ export function buildItemIndex(items,rules=DEFAULT_MAPPING_RULES){
     if(!wordGrams.has(gram))wordGrams.set(gram,new Set());
     wordGrams.get(gram).add(word);
   }
-  return {items:prepared,bySku,byNorm,byBase,byName,inverted,wordGrams,bySpec,byNumber,rules};
+  return {items:prepared,bySku,byNorm,byBase,byName,byCore,inverted,wordGrams,bySpec,byNumber,rules};
 }
 function specKey(a){
   const s=a.specs;
@@ -257,7 +289,7 @@ function segmentOf(value){
 function brandOf(explicit,description,sku,rules){
   const normalize=v=>rules.brands[key(v)]||key(v);
   if(explicit)return normalize(explicit);
-  const found=(text(description).toUpperCase().match(/[A-Z]+/g)||[]).map(w=>rules.brands[w]).filter(Boolean);
+  const found=(text(description).toUpperCase().match(/[A-Z]+/g)||[]).map(w=>rules.brands[w]||(finishes.has(w)?w:null)).filter(Boolean);
   if(found.length)return found[0];
   return text(sku).toUpperCase().split('/').slice(1).find(p=>Object.values(rules.brands).includes(p))||'';
 }
@@ -283,11 +315,12 @@ function candidateDiff(row,m,rules,attrs=itemAttrs(row,rules)){
   const model=modelCodes(m.sku)[0], variants=masterVariants(m.sku,rules);
   const allSource=[...modelCodes(row.name),...modelCodes(row.sku)];
   const source=allSource.filter(x=>x.base===model?.base);
-  if(source.some(x=>[...variantTokens(x.tail,rules)].some(h=>!variants.has(h))))d.push('Code variant differs');
+  if(source.some(x=>[...variantTokens(x.tail,rules)].some(h=>finishes.has(h)?!variants.has(h):!colourCompatible(h,m.attrs.color))))d.push('Code variant differs');
   const legacyTarget=x=>Object.entries(rules.legacyModels).find(([from])=>key(from)===x.base)?.[1];
   if(model&&allSource.some(x=>x.base!==model.base&&key(legacyTarget(x))!==model.base))d.push('Source model differs');
   const aBrand=brandOf(row.brand,row.name,row.sku,rules),bBrand=brandOf(m.brand,m.name,m.sku,rules);
   if(aBrand&&bBrand&&aBrand!==bBrand)d.push('Brand differs');
+  if(aBrand&&!bBrand)d.push('Master brand not specified');
   const a=segmentOf(row.group),b=segmentOf(m.group||m.segment);
   if(a&&b&&a!==b)d.push('Segment differs');
   return d;
@@ -311,23 +344,28 @@ export function matchItem(row,index,party='',approved={},preferences={}){
     for(const i of index.byNorm.get(key(code))||[])exact.add(i);
     for(const i of index.byBase.get(key(code))||[])base.add(i);
   }
-  const nameMatches=index.byName.get(key(normalizeWords(row.name,index.rules)))||[];
+  const nameMatches=exact.size?[]:[...new Set(index.byName.get(key(normalizeWords(row.name,index.rules)))||[])];
+  const coreMatches=exact.size?[]:[...new Set(index.byCore.get(coreName(row.name,index.rules))||[])];
   const legacyPool=legacy.flatMap(m=>index.byBase.get(key(m))||[]);
   const sourceAttrs=itemAttrs(effective,index.rules),specPool=index.bySpec.get(specKey(sourceAttrs))||[];
   const nearModels=[...new Set(sourceModels.flatMap(m=>index.byNumber.get(m.number)||[]))]
     .filter(i=>sourceAttrs.type&&sourceAttrs.type===index.items[i].attrs.type&&
       !differences(sourceAttrs,index.items[i].attrs).length);
-  let pool=exact.size?[...exact]:base.size?[...base]:legacyPool.length?[...new Set(legacyPool)]:nameMatches.length?nameMatches:specPool;
+  let pool=exact.size?[...exact]:base.size?[...base]:legacyPool.length?[...new Set(legacyPool)]:(nameMatches.length||coreMatches.length)?[...new Set([...nameMatches,...coreMatches])]:specPool;
   const knownModels=sourceModels.filter(m=>index.byBase.has(m.base));
   const modelKeys=new Set(knownModels.map(m=>m.base));
+  const explicitBrand=brandOf(row.brand,row.name,row.sku,index.rules);
   const hints=new Set(knownModels.flatMap(m=>[...variantTokens(m.tail,index.rules)]));
+  if(explicitBrand)hints.add(explicitBrand);
+  for(const c of colourSet(sourceAttrs.color))hints.add(c);
   if(colourResolution.colour)hints.add(colourResolution.colour);
   let variantPool=[];
   if(!exact.size&&base.size&&modelKeys.size===1){
-    variantPool=[...base].filter(i=>[...hints].every(h=>masterVariants(index.items[i].sku,index.rules).has(h)));
+    variantPool=[...base].filter(i=>[...hints].every(h=>finishes.has(h)?brandOf(index.items[i].brand,index.items[i].name,index.items[i].sku,index.rules)===h:colourCompatible(h,index.items[i].attrs.color)));
     const requestedColours=coloursOf(hints);
     if(requestedColours.length){
-      const same=variantPool.filter(i=>sameColours(masterVariants(index.items[i].sku,index.rules),requestedColours));
+      const max=Math.max(...variantPool.map(i=>colourSpecificity(requestedColours.join('|'),index.items[i].attrs.color)));
+      const same=variantPool.filter(i=>colourSpecificity(requestedColours.join('|'),index.items[i].attrs.color)===max);
       if(same.length)variantPool=same;
     }
     if(variantPool.length)pool=variantPool;
@@ -349,19 +387,23 @@ export function matchItem(row,index,party='',approved={},preferences={}){
   const ranked=pool.map(i=>{
     const m=index.items[i],diff=candidateDiff(effective,m,index.rules,sourceAttrs),sim=similarity(t,m.t);
     if(colourResolution.unresolved)diff.push('BL colour is ambiguous');
-    let score=exact.has(i)?(supplied.includes(m.sku.toUpperCase())?100:98):base.has(i)?Math.round(80+18*sim):nameMatches.includes(i)?94:Math.round(88*sim);
+    let score=exact.has(i)?(supplied.includes(m.sku.toUpperCase())?100:98):base.has(i)?Math.round(80+18*sim):nameMatches.includes(i)?94:coreMatches.includes(i)?Math.max(80,Math.round(88*sim)):Math.round(88*sim);
     if(diff.length)score=Math.min(score,59);
+    const specificity=colourSpecificity(sourceAttrs.color,m.attrs.color);
+    const codeShade=sourceAttrs.color&&colourCompatible(sourceAttrs.color,explicitColours(m.sku,index.rules).join('|'))?1:0;
+    const plain=colourSet(m.attrs.color).size;
+    const preferenceScore=(!explicitBrand&&preferences.finish&&brandOf(m.brand,m.name,m.sku,index.rules)===preferences.finish?3:0)+(!sourceAttrs.color&&!colourResolution.unresolved&&preferences.color&&colourCompatible(preferences.color,m.attrs.color)?2:0);
     const attrs=sourceAttrs,specKeys=Object.keys(attrs.specs);
     const specMatches=specKeys.filter(k=>attrs.specs[k]===m.attrs.specs[k]).length;
     const evidence={model:exact.has(i)||base.has(i)?1:0,name:sim,
-      brand:row.brand?(diff.includes('Brand differs')?0:1):null,
-      colour:attrs.color?(m.attrs.color===attrs.color?1:0):null,
+      brand:explicitBrand?(diff.includes('Brand differs')?0:1):null,
+      colour:attrs.color?(colourCompatible(attrs.color,m.attrs.color)?1:0):null,
       specification:specKeys.length?specMatches/specKeys.length:null};
     const active=Object.entries(evidence).filter(([,v])=>v!==null);
     const weight=active.reduce((n,[k])=>n+index.rules.weights[k],0);
     const evidenceScore=weight?Math.round(active.reduce((n,[k,v])=>n+v*index.rules.weights[k],0)/weight*100):0;
-    return {sku:m.sku,name:m.name,group:m.group,score,differences:diff,sim,evidence,evidenceScore};
-  }).sort((a,b)=>(exact.size||base.size?b.score-a.score:b.evidenceScore-a.evidenceScore)||b.score-a.score||b.evidenceScore-a.evidenceScore||a.sku.localeCompare(b.sku));
+    return {sku:m.sku,name:m.name,group:m.group,score,differences:diff,sim,evidence,evidenceScore,specificity,preferenceScore,codeShade,plain};
+  }).sort((a,b)=>a.differences.length-b.differences.length||(exact.size||base.size||coreMatches.length||nameMatches.length?0:b.sim-a.sim)||b.specificity-a.specificity||b.codeShade-a.codeShade||Math.max(1,a.plain)-Math.max(1,b.plain)||b.preferenceScore-a.preferenceScore||(exact.size||base.size?b.score-a.score:b.evidenceScore-a.evidenceScore)||b.score-a.score||b.evidenceScore-a.evidenceScore||a.sku.localeCompare(b.sku));
   const candidates=ranked.slice(0,base.size?30:5), best=ranked[0], usable=ranked.filter(c=>!c.differences.length);
   const suggestedSkus=candidates.map(c=>c.sku);
   const displayStatus=(status,method)=>({
@@ -372,8 +414,9 @@ export function matchItem(row,index,party='',approved={},preferences={}){
     'HIGH CONFIDENCE MATCH':method==='Unique exact description'?'EXACT NAME MATCH':'EXACT MODEL + VARIANT'
   }[status]||status);
   const result=(status,method,reason='',sku='',score=best?.score||0)=>{
-    const master=index.items[index.bySku.get(sku)];
-    return {...row,party,status,displayStatus:displayStatus(status,method),method,reason,mappedSku:sku,score,candidates,suggestedSkus,
+    const primarySuggestedSku=status==='UNMAPPED'?'':sku||best?.sku||'';
+    const master=index.items[index.bySku.get(primarySuggestedSku)];
+    return {...row,party,status,displayStatus:displayStatus(status,method),method,reason,mappedSku:sku,primarySuggestedSku,score,candidates,suggestedSkus,
       masterBrand:master?brandOf(master.brand,master.name,master.sku,index.rules):'',masterGroup:master?.group||'',colourResolution:colourResolution.colour||''};
   };
   const prior=approved[mappingIdentity(party,row)];
@@ -406,8 +449,8 @@ export function matchItem(row,index,party='',approved={},preferences={}){
   }
   if(!exact.size&&base.size>1&&modelKeys.size===1&&variantPool.length>1){
     let preferred=variantPool;
-    const finishHints=[...hints].some(h=>finishes.has(h));
-    const colourHints=coloursOf(hints).length>0;
+    const finishHints=!!explicitBrand||[...hints].some(h=>finishes.has(h));
+    const colourHints=!!sourceAttrs.color||colourResolution.unresolved||coloursOf(hints).length>0;
     const applied=[];
     for(const [hint,alreadySpecified] of [[preferences.finish,finishHints],[preferences.color,colourHints]]){
       if(!hint||alreadySpecified)continue;
@@ -430,19 +473,25 @@ export function matchItem(row,index,party='',approved={},preferences={}){
       variantPool.length?'Choose the finish or colour variant.':'Requested variant was not found. Review the base-code alternatives.');
   }
   if((exact.size||base.size)&&!usable.length&&best)return result('ATTRIBUTE CONFLICT','Code validation',best.differences.join('; '));
+  if(!exact.size&&!base.size&&!supplied.length&&coreMatches.length&&best&&!best.differences.length){
+    const compatible=ranked.filter(c=>!c.differences.length&&c.specificity===best.specificity&&c.codeShade===best.codeShade&&coreMatches.includes(index.bySku.get(c.sku)));
+    if(compatible.length===1&&sourceAttrs.color&&best.specificity===30)
+      return result('HIGH CONFIDENCE MATCH','Unique exact description','',best.sku);
+    if(compatible.length)return result('SUGGESTED SKU - REVIEW REQUIRED','Normalized description and attributes','Confirm the suggested variant.'+(best.preferenceScore?' Default preferences used for unspecified attributes.':''),best.sku);
+  }
   if(!exact.size&&!base.size&&!supplied.length&&nameMatches.length===1&&best&&!best.differences.length)
     return result('HIGH CONFIDENCE MATCH','Unique exact description','',best.sku);
   if(!exact.size&&!base.size&&!supplied.length&&!nameMatches.length&&specPool.length===1&&best&&!best.differences.length)
     return {...result('HIGH CONFIDENCE MATCH','Unique specification','',best.sku),displayStatus:'EXACT SPECIFICATION'};
   if((exact.size||base.size)&&usable.length>1)return result('MULTIPLE POSSIBLE MATCHES','Code candidates','Confirm the correct variant.');
-  if(best?.differences.length&&(exact.size||base.size))return result('ATTRIBUTE CONFLICT','Code validation',best.differences.join('; '));
+  if(best?.differences.length&&(exact.size||base.size||nameMatches.length||coreMatches.length))return result('ATTRIBUTE CONFLICT','Code validation',best.differences.join('; '));
   if(best&&best.score>=45)return result('MANUAL REVIEW REQUIRED','Description similarity','Confirm the official SKU.');
   return result('UNMAPPED','No reliable match','No sufficiently supported candidate.');
 }
 export function approveItem(row,sku,index,{allowConflict=false,reason=''}={}){
   const check=validateItemSelection(row,sku,index);
   if(!check.valid&&!(check.item&&allowConflict&&reason.trim()))throw Error(check.reason);
-  return {...row,mappedSku:sku,status:'MANUALLY VERIFIED',displayStatus:'APPROVED',method:'Manual verification',reason:'',score:100,
+  return {...row,mappedSku:sku,primarySuggestedSku:sku,status:'MANUALLY VERIFIED',displayStatus:'APPROVED',method:'Manual verification',reason:'',score:100,
     masterBrand:brandOf(check.item.brand,check.item.name,check.item.sku,index.rules),masterGroup:check.item.group,conflictOverride:!check.valid};
 }
 export function approvalEntry(row,index){

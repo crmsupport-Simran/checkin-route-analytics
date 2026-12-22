@@ -2,7 +2,7 @@ export const DEFAULT_MAPPING_RULES = {
   brands: { PEARL: 'PL', SPARSH: 'SP', ELEGANT: 'EL' },
   colours: { WH:'WH', WHITE:'WH', BLU:'BLU', BLUE:'BLU', IV:'IV', IVORY:'IV', GD:'GLD', GL:'GLD', GLD:'GLD', GOLD:'GLD',
     CH:'CH', CHR:'CH', CHROME:'CH', BK:'BLK', BLK:'BLK', BLACK:'BLK', GRAY:'GRY', GREY:'GRY', GRY:'GRY',
-    PINK:'PNK', PK:'PNK', PNK:'PNK', YELLOW:'YEL', YE:'YEL', YEL:'YEL' },
+    PINK:'PNK', PK:'PNK', PNK:'PNK', YELLOW:'YEL', YE:'YEL', YEL:'YEL', PUR:'PRP', PURPLE:'PRP', PRP:'PRP', GRN:'GRN', GREEN:'GRN', LW:'LW', DW:'DW', MGT:'MGT', MAGENTA:'MGT', AB:'AB', ORG:'ORG', ORANGE:'ORG', SAF:'SAF', SAFFRON:'SAF', RED:'RED', COPPER:'COPPER', SILVER:'SILVER', BEIGE:'BEIGE', BROWN:'BROWN', BRONZE:'BRONZE' },
   words: { BIBCOCK:'BIB COCK', 'L/BODY':'LONG BODY', 'A/COCK':'ANGLE COCK', 'S/C':'STOP COCK',
     'C/S/C':'CONCEALED STOP COCK', 'W/MIXTURE':'WALL MIXER', 'TWO WAY':'2 IN 1', 'S/L':'SINGLE LEVER' },
   legacyModels: {},
@@ -16,7 +16,7 @@ export function validateRules(rules) {
     const entries=rules[field];
     if (!entries || typeof entries !== 'object' || Array.isArray(entries) || Object.keys(entries).length>500) throw Error('Invalid dictionary: '+field);
     out[field]={};
-    for (const [from,to] of Object.entries(entries)) {
+    for (const [from,to] of Object.entries({...DEFAULT_MAPPING_RULES[field],...entries})) {
       if (!skuKey(from)||typeof to!=='string'||!skuKey(to)||from.length>100||to.length>100) throw Error('Invalid entry in '+field);
       out[field][skuKey(from)]=skuKey(to);
     }
