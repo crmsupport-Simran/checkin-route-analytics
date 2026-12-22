@@ -15,3 +15,9 @@
 .im-export-note p{margin:5px 0}.im-export-note label{display:flex;align-items:flex-start;gap:8px;text-transform:none;font-size:12px;color:inherit}
 .im-export-note input[type=checkbox],.im-actions input[type=checkbox]{width:auto;flex:none}
 :root[data-theme="dark"] .im-export-note{background:#172334;color:#d5e3f5;border-color:#354760}
+.im-settings{margin:14px 0;padding:12px;border:1px solid #ccd9e8;border-radius:8px}
+.im-settings summary{cursor:pointer;font-weight:600}.im-settings label{display:block;font-size:13px;margin:10px 0}
+.im-settings textarea{display:block;width:100%;padding:10px;border:1px solid #cbd7e5;border-radius:7px;font-family:monospace}
+.im-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.im-status.unmapped{background:#fce3e3;color:#912c31}
+.im-override{display:flex!important;flex-direction:row!important;align-items:center;gap:8px}

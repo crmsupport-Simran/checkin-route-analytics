@@ -12,17 +12,17 @@ function attr(tag,name){
   const m=tag.match(new RegExp('(?:^|\\s)'+escaped+'\\s*=\\s*(["\'])([\\s\\S]*?)\\1'));
   return m?xmlDecode(m[2]):'';
 }
-const targetHeaders={alias:'ALIAS','dms-code':'DMSCODE'};
+const targetHeaders={alias:'ALIAS','dms-code':'DMSCODE','dms-master-code':'DMSMASTERCODE'};
 function locateTarget(book,sheetName,target){
   const expected=targetHeaders[target];
   if(!expected)throw Error('Choose an existing Alias or DMS Code column.');
-  const label=target==='alias'?'Alias':'DMS Code';
+  const label=target==='alias'?'Alias':target==='dms-master-code'?'DMS Master Code':'DMS Code';
   const sheet=book.Sheets[sheetName];
   if(!sheet)throw Error('The original DS worksheet was not found.');
   const range=sheet['!ref']?XLSX.utils.decode_range(sheet['!ref']):null;
   if(!range)throw Error('The original DS worksheet is empty.');
   const rows=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:null,blankrows:true,
-    range:{s:{r:0,c:0},e:{r:Math.min(24,range.e.r),c:range.e.c}}});
+    range:{s:{r:0,c:0},e:{r:Math.min(99,range.e.r),c:range.e.c}}});
   const names=new Set(['ITEMNAME','ITEMDESCRIPTION','PRODUCTNAME','PRODUCTDESCRIPTION','NAME','DESCRIPTION']);
   for(let r=0;r<rows.length;r++){
     const row=rows[r], aliases=row.map((v,c)=>norm(v)===expected?c:-1).filter(c=>c>=0);
@@ -123,7 +123,7 @@ function patchCsv(bytes,updates,column,headerRow,target){
   for(const e of edits.sort((a,b)=>b.start-a.start))input=input.slice(0,e.start)+e.value+input.slice(e.end);
   return new TextEncoder().encode(input);
 }
-export function exportOriginalDs(buffer,party,index,fileName,target='alias'){
+export function exportOriginalDs(buffer,party,index,fileName,target='alias',approvedOnly=false){
   const bytes=new Uint8Array(buffer);
   const isZip=bytes[0]===0x50&&bytes[1]===0x4b;
   const isOle=bytes[0]===0xd0&&bytes[1]===0xcf;
@@ -133,7 +133,7 @@ export function exportOriginalDs(buffer,party,index,fileName,target='alias'){
   const {column,headerRow}=locateTarget(book,party.sheetName,target);
   const updates=new Map();
   for(const row of party.rows){
-    if(isUnverifiedMapping(row))continue;
+    if(isUnverifiedMapping(row)||(approvedOnly&&row.status!=='MANUALLY VERIFIED'))continue;
     if(!index.bySku.has(row.mappedSku))throw Error('A mapped SKU is missing from the current Item Master.');
     if(row.sourceRow<=headerRow||updates.has(row.sourceRow))throw Error('Invalid or duplicate DS source row.');
     updates.set(row.sourceRow,row.mappedSku);

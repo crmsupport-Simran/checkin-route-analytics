@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -- --base /checkin-route-analytics/
+        env:
+          VITE_ITEM_MASTER_API_URL: ${{ vars.ITEM_MASTER_API_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_attempt }}

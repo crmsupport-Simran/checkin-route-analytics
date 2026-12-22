@@ -1,0 +1,20 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+ARG VITE_ITEM_MASTER_API_URL=/api/item-mapping
+ENV VITE_ITEM_MASTER_API_URL=$VITE_ITEM_MASTER_API_URL
+RUN npm run build
+
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY --from=build /app/dist ./dist
+COPY server ./server
+COPY src/services/itemMasterRules.js src/services/itemMasterStoreCore.js ./src/services/
+COPY package.json ./
+ENV HOST=0.0.0.0 PORT=8080 ITEM_MASTER_DB=/data/item-master.sqlite ITEM_MASTER_STATIC_DIR=/app/dist
+RUN mkdir -p /data && chown node:node /data
+USER node
+EXPOSE 8080
+CMD ["node","server/itemMasterServer.js"]

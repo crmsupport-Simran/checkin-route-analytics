@@ -11,7 +11,8 @@ export async function exportItemMapping(party,index,version){
       'Mapped Item Master SKU':m?.sku||'','Official Product Name':m?.name||'',
       'Official Brand':m?.brand||'','Official Colour':m?.color||'','Official Segment':m?.segment||'',
       'Official Group':m?.group||'','Confidence Score':r.score,'Mapping Method':r.method,
-      'Mapping Status':r.status,'Mismatch Reason':r.reason,'Verification Remarks':r.remarks||'',
+      'Mapping Status':r.displayStatus||r.status,'Mismatch Reason':r.reason,'Verification Remarks':r.remarks||'',
+      'Evidence':JSON.stringify(r.candidates?.[0]?.evidence||{}),'Approved by':r.approvedBy||'','Approved at':r.approvedAt||'',
       'Suggested Item Master SKUs':isUnverifiedMapping(r)?(r.suggestedSkus||[]).join(' | '):'',
       'Item Master Version':version,'Source File':party.fileName,'Source Sheet':party.sheetName,'Source Row':r.sourceRow,
       ...Object.fromEntries(Object.entries(r.original).map(([k,v])=>['Source: '+k,v])),
@@ -20,9 +21,9 @@ export async function exportItemMapping(party,index,version){
   const candidates=party.rows.filter(isUnverifiedMapping).flatMap(r=>r.candidates.map((c,i)=>({
     'Party Name':party.name,'Source Row':r.sourceRow,'Customer Product':r.name,'Rank':i+1,
     'Candidate SKU':c.sku,'Candidate Product':c.name,'Candidate Group':c.group,
-    'Confidence Score':c.score,'Differences':c.differences.join('; '),'Status':r.status,
+    'Confidence Score':c.score,'Evidence Score':c.evidenceScore,'Evidence':JSON.stringify(c.evidence||{}),'Differences':c.differences.join('; '),'Status':r.displayStatus||r.status,
   })));
-  const dictionary=party.rows.filter(r=>!isUnverifiedMapping(r)).map(r=>{
+  const dictionary=party.rows.filter(r=>r.status==='MANUALLY VERIFIED'&&lookup(r.mappedSku)).map(r=>{
     const m=lookup(r.mappedSku);
     return {'Party Name':party.name,'Original Customer SKU':r.sku,'Original Customer Product Name':r.name,
       'Mapped Item Master SKU':m.sku,'Official Product Name':m.name,'Mapping Method':r.method,
@@ -47,10 +48,33 @@ export async function exportItemMapping(party,index,version){
     }
     XLSX.utils.book_append_sheet(wb,ws,name);
   }
-  add('Summary',summary);add('Mapped Report',rows);
+  add('Mapping Summary',summary);add('Mapped Report',rows);
   add('Review Candidates',candidates.length?candidates:[{'Status':'No pending candidates'}]);
   add('Mapping Dictionary',dictionary.length?dictionary:[{'Status':'No mapped records'}]);
   return XLSX.write(wb,{type:'array',bookType:'xlsx',cellStyles:true,cellDates:true});
+}
+export async function exportApprovedCrm(party,index,version){
+  const XLSX=(await import('xlsx-js-style')).default;
+  const approved=party.rows.filter(r=>r.status==='MANUALLY VERIFIED'&&index.bySku.has(r.mappedSku));
+  const rows=approved.map(r=>{
+    const m=index.items[index.bySku.get(r.mappedSku)];
+    return {'Distributor ID':party.name,'Original Product Name':r.name,'Original Alias':r.alias||'',
+      'DMS Master Code':m.sku,'CRM Model Code':m.crm,'Item Description':m.name,'Busy Item Name':m.busyName,
+      'Brand':m.brand,'Product Group':m.group,'Segment':m.segment,'Colour':m.color,'Base Unit':m.baseUnit,
+      'Alternate Unit':m.alternateUnit,'Product Division':m.division,'Conversion Factor':m.conversion,
+      'Approval Reason':r.remarks||r.reason||r.method,'Approved By':r.approvedBy||'',
+      'Approval Date':r.approvedAt||'','Item Master Version':version};
+  });
+  const wb=XLSX.utils.book_new();
+  const sheet=XLSX.utils.json_to_sheet(rows,{header:['Distributor ID','Original Product Name','Original Alias','DMS Master Code','CRM Model Code','Item Description','Busy Item Name','Brand','Product Group','Segment','Colour','Base Unit','Alternate Unit','Product Division','Conversion Factor','Approval Reason','Approved By','Approval Date','Item Master Version']});
+  for(const c of Object.keys(sheet))if(!c.startsWith('!')&&sheet[c].t==='s')sheet[c].z='@';
+  sheet['!autofilter']={ref:sheet['!ref']};
+  XLSX.utils.book_append_sheet(wb,sheet,'CRM Import');
+  const summary=XLSX.utils.aoa_to_sheet([['Mapping Summary','Count'],['Distributor',party.name],['Master version',version],
+    ['Total items',party.rows.length],['Approved',approved.length],['Excluded',party.rows.length-approved.length]]);
+  for(const c of ['B4','B5','B6'])if(summary[c])summary[c].s={fill:{fgColor:{rgb:c==='B5'?'DDF3E6':'FFF0D2'}}};
+  XLSX.utils.book_append_sheet(wb,summary,'Mapping Summary');
+  return XLSX.write(wb,{type:'array',bookType:'xlsx',cellStyles:true});
 }
 export function downloadItemWorkbook(buffer,name){
   const url=URL.createObjectURL(new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
