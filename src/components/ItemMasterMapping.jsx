@@ -40,7 +40,7 @@ function readMasterFile(file){
 }
 function stats(rows){
   let exactCount=0,approvedCount=0,coverage=0,conflicts=0;
-  for(const r of rows){if(exact(r))exactCount++;if(approved(r))approvedCount++;if(r.mappedSku)coverage++;if(statusOf(r)==='REVIEW CONFLICT')conflicts++;}
+  for(const r of rows){if(exact(r))exactCount++;if(approved(r))approvedCount++;if(r.mappedSku||r.primarySuggestedSku)coverage++;if(statusOf(r)==='REVIEW CONFLICT')conflicts++;}
   const review=rows.filter(r=>!exact(r)&&!approved(r)&&statusOf(r)!=='NO MATCH').length;
   return {total:rows.length,exactCount,approvedCount,coverage,review,unmapped:rows.length-exactCount-approvedCount-review,conflicts};
 }
@@ -93,7 +93,7 @@ export default function ItemMasterMapping(){
   const index=useMemo(()=>result?buildItemIndex(result.items,result.rules):null,[result?.items,result?.rules]);
   const party=result?.parties[partyIndex];
   const allStats=useMemo(()=>stats(result?.parties.flatMap(p=>p.rows)||[]),[result]);
-  const filtered=useMemo(()=>party?party.rows.filter(r=>(!status||statusOf(r)===status)&&(!group||attribute(r,'group')===group)&&(!brand||attribute(r,'brand')===brand)&&r.score>=minScore&&(!search||[r.name,r.sku,r.mappedSku].some(v=>String(v||'').toLowerCase().includes(search.toLowerCase())))):[],[party,status,group,brand,minScore,search]);
+  const filtered=useMemo(()=>party?party.rows.filter(r=>(!status||statusOf(r)===status)&&(!group||attribute(r,'group')===group)&&(!brand||attribute(r,'brand')===brand)&&r.score>=minScore&&(!search||[r.name,r.sku,r.mappedSku,r.primarySuggestedSku].some(v=>String(v||'').toLowerCase().includes(search.toLowerCase())))):[],[party,status,group,brand,minScore,search]);
   const groups=useMemo(()=>[...new Set(party?.rows.map(r=>attribute(r,'group')).filter(Boolean)||[])].sort(),[party]);
   const brands=useMemo(()=>[...new Set(party?.rows.map(r=>attribute(r,'brand')).filter(Boolean)||[])].sort(),[party]);
   const statuses=useMemo(()=>[...new Set(party?.rows.map(statusOf)||[])].sort(),[party]);
@@ -103,7 +103,7 @@ export default function ItemMasterMapping(){
     if(!q)return review.candidates.map(c=>index.items[index.bySku.get(c.sku)]).filter(Boolean);
     return index.items.filter(m=>(m.sku+' '+m.name+' '+m.brand).toLowerCase().includes(q)).slice(0,50);
   },[index,review,lookup]);
-  const openReview=r=>{setReview(r);setSku(r.mappedSku||r.candidates[0]?.sku||'');setLookup('');setRemarks(r.remarks||'');setOverride(false);setError('');};
+  const openReview=r=>{setReview(r);setSku(r.mappedSku||r.primarySuggestedSku||'');setLookup('');setRemarks(r.remarks||'');setOverride(false);setError('');};
   const replaceRow=(old,updated)=>setResult(prev=>({...prev,parties:prev.parties.map((p,i)=>i!==partyIndex?p:{...p,rows:p.rows.map(r=>r.sourceRow===old.sourceRow?updated:r)})}));
   const entryFor=(r,reason)=>{
     const entry=approvalEntry(r,index);
@@ -122,7 +122,7 @@ export default function ItemMasterMapping(){
     ensureVersion();
     if(!remarks.trim())throw Error('Enter a reason for rejection.');
     await changeStore('reject',{identity:mappingIdentity(review.party,review),reason:remarks});
-    replaceRow(review,{...review,status:'UNMAPPED',displayStatus:'NO MATCH',mappedSku:'',reason:remarks,method:'Rejected',remarks});
+    replaceRow(review,{...review,status:'UNMAPPED',displayStatus:'NO MATCH',mappedSku:'',primarySuggestedSku:'',reason:remarks,method:'Rejected',remarks});
     setReview(null);setNotice('Mapping rejected.');
   });
   const bulk=()=>action(async()=>{
@@ -202,8 +202,8 @@ export default function ItemMasterMapping(){
       <div className="im-actions"><input placeholder="Search product or SKU" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>
       {[['Status',status,setStatus,statuses],['Group',group,setGroup,groups],['Brand',brand,setBrand,brands]].map(([label,value,set,values])=><select key={label} aria-label={label} value={value} onChange={e=>{set(e.target.value);setPage(1);}}><option value="">All {label}</option>{values.map(v=><option key={v}>{v}</option>)}</select>)}
       <label>Min score <input type="number" min="0" max="100" value={minScore} onChange={e=>{setMinScore(Number(e.target.value));setPage(1);}}/></label></div>
-      <div className="im-table"><table><thead><tr><th>Row</th><th>Source product</th><th>Master SKU</th><th>Official product</th><th>Status</th><th>Score</th><th>Review</th></tr></thead>
-      <tbody>{filtered.slice((page-1)*50,page*50).map(r=><tr key={r.sourceRow}><td>{r.sourceRow}</td><td>{r.name}</td><td>{r.mappedSku||r.suggestedSkus.slice(0,2).join(' · ')||'—'}</td><td>{index.items[index.bySku.get(r.mappedSku)]?.name||'—'}</td><td><span className={'im-status '+(approved(r)||exact(r)?'mapped':statusOf(r)==='NO MATCH'?'unmapped':'')}>{statusOf(r)}</span>{r.reason&&<small>{r.reason}</small>}</td><td>{r.score}</td><td><button className="secondary" onClick={()=>openReview(r)}>Review</button></td></tr>)}</tbody></table></div>
+      <div className="im-table"><table><thead><tr><th>Row</th><th>Source product</th><th>Master SKU / suggested</th><th>Official product</th><th>Status</th><th>Score</th><th>Review</th></tr></thead>
+      <tbody>{filtered.slice((page-1)*50,page*50).map(r=><tr key={r.sourceRow}><td>{r.sourceRow}</td><td>{r.name}</td><td>{r.mappedSku||r.primarySuggestedSku||'—'}{isUnverifiedMapping(r)&&(r.mappedSku||r.primarySuggestedSku)&&<small>Suggested · verify</small>}</td><td>{index.items[index.bySku.get(r.mappedSku||r.primarySuggestedSku)]?.name||'—'}</td><td><span className={'im-status '+(approved(r)||exact(r)?'mapped':statusOf(r)==='NO MATCH'?'unmapped':'')}>{statusOf(r)}</span>{r.reason&&<small>{r.reason}</small>}</td><td>{r.score}</td><td><button className="secondary" onClick={()=>openReview(r)}>Review</button></td></tr>)}</tbody></table></div>
       <div className="im-actions im-pages"><span>{fmt(filtered.length)} rows · Page {page} of {Math.max(1,Math.ceil(filtered.length/50))}</span><button className="secondary" disabled={page===1} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary" disabled={page*50>=filtered.length} onClick={()=>setPage(p=>p+1)}>Next</button></div>
       {review&&<section className="im-review"><h3>Review source row {review.sourceRow}</h3>
         <div className="im-upload-grid"><div><b>Source</b><p>{review.name}</p><small>{review.sku} · {review.brand} · {review.color}</small></div>

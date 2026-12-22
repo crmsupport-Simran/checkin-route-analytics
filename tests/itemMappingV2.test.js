@@ -94,3 +94,53 @@ test('approval, version changes, rejection and export are scoped and persistent'
   state=changeMasterStore(state,'activate',{version:old,expectedVersion:state.activeVersion},actor,snapshot.snapshot).state;
   assert.equal(state.items.length,1);assert.equal(state.activeVersion,old);
 });
+
+test('description variants override defaults and review candidates include a primary valid SKU',()=>{
+  const records=[
+    item('DEMO-401/PL/WH','DEMO TWO WAY ANGLE COCK -PL-P.WH'),
+    item('DEMO-401/PL/IV','DEMO TWO WAY ANGLE COCK -PL-IV'),
+    item('DEMO-401/EL/WH','DEMO TWO WAY ANGLE COCK -EL-P.WH'),
+    item('DEMO-402/PL/WH','DEMO BIB COCK T-HANDLE -PL-P.WH'),
+    item('DEMO-402/PL/WH/CH','DEMO BIB COCK T-HANDLE -PL-WH/CH'),
+    item('DEMO-539/PRE/WH','DEMO O.H. ROUND SHOWER 3" W/ARM&FLG -WH'),
+    item('DEMO-539/PRE/WH/PRP','DEMO O.H. ROUND SHOWER 3" W/ARM&FLG -WH/PRP'),
+    item('DEMO-526/PRE','DEMO ADJUSTABLE O.H.SHOWER 3" W/FLG -WHITE'),
+    item('DEMO-526/PRE/WH','DEMO ADJUSTABLE O.H.SHOWER 3" W/FLG -WHITE'),
+    item('DEMO-1452/PRE/IV/DW','DEMO PINE OH SQUARE SH 4"X4" W/H ARM-IV'),
+    item('DEMO-1452/PRE/WH/LW','DEMO PINE OH SQUARE SH 4"X4" W/H ARM-WH'),
+    item('DEMO-1454/PRE/WH/LW','DEMO PINE OH SQUARE SH 4"X4" W/H 9"SSARM')
+  ];
+  const rules=structuredClone(DEFAULT_MAPPING_RULES);delete rules.colours.PUR;
+  const index=buildItemIndex(records,rules), prefs={finish:'PL',color:'IV'};
+  const m=(name,attrs={})=>matchItem({...row(name),...attrs},index,'D',{},prefs);
+  assert.equal(m('Demo Two Way Angle Cock PL-WH').primarySuggestedSku,'DEMO-401/PL/WH');
+  assert.equal(m('Demo Bit Cock T-Handle-PL-P.WH').primarySuggestedSku,'DEMO-402/PL/WH');
+  const pur=m('DEMO O.H.ROUND SHOWER 3" W/ARM&FLG-PUR');
+  assert.equal(pur.primarySuggestedSku,'DEMO-539/PRE/WH/PRP');
+  assert.match(pur.displayStatus,/REVIEW/);
+  assert.equal(m('DEMO ADJUSTABLE O.H.SHOWER 3" W/Flg - White').primarySuggestedSku,'DEMO-526/PRE/WH');
+  const ivory=m('DEMO PINE OH SQUARE SH 4X4" W/H ARM-IV');
+  assert.equal(ivory.primarySuggestedSku,'DEMO-1452/PRE/IV/DW');
+  assert.deepEqual(ivory.candidates[0].differences,[]);
+  assert.equal(m('Demo Pine Oh Square Sh 4x4 W/h Arm- Wh').primarySuggestedSku,'DEMO-1452/PRE/WH/LW');
+  assert.equal(m('Demo Pine Over Head Square Shower 4x4" with 9" Arm').primarySuggestedSku,'DEMO-1454/PRE/WH/LW');
+  assert.notEqual(m('DEMO Xylophone').displayStatus,'EXACT SKU');
+});
+
+test('ambiguous review shows proposed code and official name but cannot enter approved exports',async()=>{
+  const {exportItemMapping}=await import('../src/services/itemMappingExport.js');
+  const records=[item('DEMO-123/PL/WH','DEMO WASHING MACHINE TAP WHITE'),item('DEMO-123/PL/IV','DEMO WASHING MACHINE TAP IVORY')];
+  const index=buildItemIndex(records);
+  const r=matchItem(row('DEMO WASHING MACHINE TAP','DEMO-123'),index,'D');
+  assert.match(r.displayStatus,/REVIEW/);
+  assert.equal(r.mappedSku,'');
+  assert.ok(index.bySku.has(r.primarySuggestedSku));
+  const party={name:'D',fileName:'demo.xlsx',sheetName:'Data',rows:[r]};
+  const detail=XLSX.read(await exportItemMapping(party,index,'v1'),{type:'array'});
+  const record=XLSX.utils.sheet_to_json(detail.Sheets['Mapped Report'])[0];
+  assert.equal(record['Primary suggested SKU'],r.primarySuggestedSku);
+  assert.equal(record['Official Product Name'],index.items[index.bySku.get(r.primarySuggestedSku)].name);
+  const crm=XLSX.read(await exportApprovedCrm(party,index,'v1'),{type:'array'});
+  assert.equal(XLSX.utils.sheet_to_json(crm.Sheets['CRM Import']).length,0);
+  assert.equal(matchItem(row('UNRECOGNIZED XYLOPHONE'),index,'D').primarySuggestedSku,'');
+});
