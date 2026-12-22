@@ -2,6 +2,10 @@ import {parseItemMaster,parsePartyItems,masterVersion,buildItemIndex,matchItem} 
 
 self.onmessage=async ({data})=>{
   try{
+    if(data.action==='parse-master'){
+      self.postMessage({masterParsed:parseItemMaster(data.master)});
+      return;
+    }
     const {master,masterItems,parties,approved,preferences,rules,storeVersion}=data;
     self.postMessage({progress:'Reading Item Master…'});
     const items=masterItems||parseItemMaster(master),index=buildItemIndex(items,rules);

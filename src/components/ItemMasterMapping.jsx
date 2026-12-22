@@ -1,5 +1,5 @@
-import React,{useEffect,useMemo,useState} from 'react';
-import {buildItemIndex,parseItemMaster,approveItem,approvalEntry,validateItemSelection,isUnverifiedMapping,mappingIdentity} from '../services/itemMapping';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {buildItemIndex,approveItem,approvalEntry,validateItemSelection,isUnverifiedMapping,mappingIdentity} from '../services/itemMapping';
 import {itemMasterRequest,itemMasterApiUrl} from '../services/itemMasterStore';
 import {approvedForMapping} from '../services/itemMasterStoreCore';
 import {DEFAULT_MAPPING_RULES} from '../services/itemMasterRules';
@@ -26,6 +26,18 @@ function runMapping(masterItems,parties,approvedMap,preferences,rules,storeVersi
     }).catch(e=>{worker.terminate();reject(e);});
   });
 }
+function readMasterFile(file){
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(new URL('../services/itemMappingWorker.js',import.meta.url),{type:'module'});
+    worker.onerror=()=>{worker.terminate();reject(Error('Could not read the Item Master.'));};
+    worker.onmessage=({data})=>{
+      worker.terminate();
+      if(data.error)reject(Error(data.error));else resolve(data.masterParsed);
+    };
+    file.arrayBuffer().then(buffer=>worker.postMessage({action:'parse-master',master:buffer},[buffer]))
+      .catch(e=>{worker.terminate();reject(e);});
+  });
+}
 function stats(rows){
   let exactCount=0,approvedCount=0,coverage=0,conflicts=0;
   for(const r of rows){if(exact(r))exactCount++;if(approved(r))approvedCount++;if(r.mappedSku)coverage++;if(statusOf(r)==='REVIEW CONFLICT')conflicts++;}
@@ -41,14 +53,15 @@ export default function ItemMasterMapping(){
   const [override,setOverride]=useState(false);
   const [rulesText,setRulesText]=useState(JSON.stringify(DEFAULT_MAPPING_RULES,null,2)),[partial,setPartial]=useState(false),[target,setTarget]=useState('alias');
   const [versionChoice,setVersionChoice]=useState('');
+  const autoMasterAttempt=useRef(null),lastMapped=useRef(null);
   const refresh=async creds=>{const data=await itemMasterRequest('state',{},creds);setStore(data);setRulesText(JSON.stringify(data.rules,null,2));setVersionChoice(data.activeVersion);return data;};
   useEffect(()=>{if(!itemMasterApiUrl)refresh(credentials).catch(e=>setError(e.message));},[]);
   const action=async fn=>{setBusy(true);setError('');setNotice('');try{await fn();}catch(e){setError(e.message||'Operation failed.');}finally{setBusy(false);setProgress('');}};
   const reset=()=>{setResult(null);setReview(null);setPage(1);setStatus('');setSearch('');setGroup('');setBrand('');setMinScore(0);setPartyIndex(0);setPartial(false);};
-  const saveMaster=()=>action(async()=>{
-    if(!master)return;
+  const saveMaster=(file=master)=>action(async()=>{
+    if(!file)return;
     setProgress('Reading master…');
-    const items=parseItemMaster(await master.arrayBuffer());
+    const items=await readMasterFile(file);
     const data=await itemMasterRequest('master',{items,mode,expectedVersion:store?.activeVersion||''},credentials);
     setStore(data);setVersionChoice(data.activeVersion);setMaster(null);reset();setNotice('Master saved · '+fmt(data.items.length)+' SKUs.');
   });
@@ -56,12 +69,27 @@ export default function ItemMasterMapping(){
     const data=await itemMasterRequest(kind,payload,credentials);setStore(data);return data;
   };
   const map=()=>action(async()=>{
+    lastMapped.current={version:store?.activeVersion,files:uploads.map(p=>p.file),names:uploads.map(p=>p.name.trim())};
     const names=uploads.map(p=>p.name.trim().toUpperCase());
     if(names.some(n=>!n)||new Set(names).size!==names.length)throw Error('Give each distributor a unique name or ID.');
     if(!store?.items.length)throw Error('Save an Item Master first.');
     const data=await runMapping(store.items,uploads,reuse?approvedForMapping(store):{},preferences,store.rules,store.activeVersion,setProgress);
     reset();setResult(data);setTarget(data.parties[0].hasDmsMasterCode?'dms-master-code':data.parties[0].hasAlias?'alias':'dms-code');
+    setNotice('Processing complete · '+fmt(data.parties.reduce((n,p)=>n+p.rows.length,0))+' rows.');
   });
+  useEffect(()=>{
+    if(master&&store&&!store.activeVersion&&!itemMasterApiUrl&&!busy&&autoMasterAttempt.current!==master){
+      autoMasterAttempt.current=master;
+      saveMaster(master);
+    }
+  },[master,store,busy]);
+  useEffect(()=>{
+    if(busy||master||!store?.items.length||!uploads.length)return;
+    const previous=lastMapped.current;
+    if(previous?.version===store.activeVersion&&previous.files.length===uploads.length&&previous.files.every((f,i)=>f===uploads[i].file&&previous.names[i]===uploads[i].name.trim()))return;
+    const timer=setTimeout(()=>map(),500);
+    return ()=>clearTimeout(timer);
+  },[busy,master,store?.activeVersion,uploads]);
   const index=useMemo(()=>result?buildItemIndex(result.items,result.rules):null,[result?.items,result?.rules]);
   const party=result?.parties[partyIndex];
   const allStats=useMemo(()=>stats(result?.parties.flatMap(p=>p.rows)||[]),[result]);
@@ -134,8 +162,9 @@ export default function ItemMasterMapping(){
       <label className="im-upload"><b>1 · Item Master</b><span>{master?.name||'Choose master XLSX, XLS or CSV'}</span><input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={e=>{setMaster(e.target.files?.[0]||null);e.target.value='';}}/></label>
       <label className="im-upload"><b>2 · Distributor files</b><span>Choose one or more unmapped reports</span><input type="file" accept=".xlsx,.xls,.csv" multiple disabled={busy} onChange={e=>{setUploads([...e.target.files].map(file=>({file,name:defaultName(file.name)})));reset();e.target.value='';}}/></label>
     </div>
-    <div className="im-actions"><select value={mode} onChange={e=>setMode(e.target.value)}><option value="replace">Replace master</option><option value="update">Update by SKU</option></select>
-      <button className="secondary" disabled={!master||!store||busy} onClick={saveMaster}>Save master version</button></div>
+    <div className="im-actions"><select value={mode} disabled={busy} onChange={e=>setMode(e.target.value)}><option value="replace">Replace master</option><option value="update">Update by SKU</option></select>
+      <button className="secondary" disabled={!master||!store||busy} onClick={()=>saveMaster()}>Save master version</button></div>
+    <p className="im-privacy" role="status">{busy?progress||'Working…':master?'Save the selected master version to continue.':!store?'Connect or load the Item Master first.':!store.activeVersion?'Choose an Item Master to begin.':!uploads.length?'Choose distributor files to start mapping automatically.':result?'Results are ready for review.':'Select Map products to retry processing.'}</p>
     {store&&<details className="im-settings"><summary>Master history and mapping rules</summary>
       <div className="im-actions"><select value={versionChoice} onChange={e=>setVersionChoice(e.target.value)}><option value="">Select version</option>{store.versions.map(v=><option key={v.version} value={v.version}>{v.createdAt.slice(0,10)} · {v.count} SKUs · {v.version.slice(0,8)}</option>)}</select>
       <button className="secondary" disabled={busy||!versionChoice||versionChoice===store.activeVersion} onClick={()=>action(async()=>{await changeStore('activate',{version:versionChoice,expectedVersion:store.activeVersion});reset();setNotice('Master version activated.');})}>Activate version</button></div>
@@ -149,7 +178,7 @@ export default function ItemMasterMapping(){
     <div className="im-actions"><label>Preferred finish <select value={preferences.finish} onChange={e=>{setPreferences(p=>({...p,finish:e.target.value}));reset();}}><option value="">No default</option>{['PL','EL','SP'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label>Preferred colour <select value={preferences.color} onChange={e=>{setPreferences(p=>({...p,color:e.target.value}));reset();}}><option value="">No default</option>{['IV','WH','BLK','BLU','GRY','PNK'].map(v=><option key={v}>{v}</option>)}</select></label>
       <label><input type="checkbox" checked={reuse} onChange={e=>setReuse(e.target.checked)}/> Reuse approved mappings</label>
-      <button className="primary" disabled={!store?.items.length||!uploads.length||busy} onClick={map}>{busy?progress||'Working…':'Map products'}</button></div>
+      <button className="primary" disabled={!store?.items.length||!!master||!uploads.length||busy} onClick={map}>{busy?progress||'Working…':'Map products'}</button></div>
     {error&&<p className="im-error" role="alert">{error}</p>}{notice&&<p className="im-notice" role="status">{notice}</p>}
     {result&&party&&<div className="im-results">
       <div className="im-actions"><label>Distributor <select value={partyIndex} onChange={e=>{const i=Number(e.target.value),p=result.parties[i];setPartyIndex(i);setTarget(p.hasDmsMasterCode?'dms-master-code':p.hasAlias?'alias':'dms-code');setReview(null);setPage(1);setStatus('');setSearch('');setGroup('');setBrand('');setPartial(false);}}>{result.parties.map((p,i)=><option key={i} value={i}>{p.name}</option>)}</select></label></div>
